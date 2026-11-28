@@ -1,5 +1,7 @@
-/* Signaling without a server: serialise the SDP offer/answer, deflate it,
+/* Manual fallback signaling, no server at all: serialise the SDP offer/answer, deflate it,
    base64url it, and let the humans carry it across. */
+
+import { b64u as toB64, unb64u as fromB64 } from './util.js';
 
 const TAG = 'w2g1';
 const COMPRESS = typeof CompressionStream !== 'undefined';
@@ -23,23 +25,6 @@ function minify(sdp) {
   return out.join('\r\n');
 }
 
-function toB64(bytes) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromB64(text) {
-  let s = text.replace(/-/g, '+').replace(/_/g, '/');
-  while (s.length % 4) s += '=';
-  const bin = atob(s);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
 /** Compress + encode an RTCSessionDescription into a pasteable code. */
 export async function pack(desc) {
   const json = JSON.stringify({ t: TAG, type: desc.type, sdp: minify(desc.sdp) });
@@ -53,7 +38,7 @@ export async function pack(desc) {
 /** Pull the code out of a pasted link, or accept a bare code. */
 function extractCode(input) {
   const text = String(input || '').trim();
-  const linked = text.match(/#(?:i|r)\.([A-Za-z0-9_.-]+)/);
+  const linked = text.match(/#i\.([A-Za-z0-9_.-]+)/);
   return linked ? linked[1] : text.replace(/\s+/g, '');
 }
 

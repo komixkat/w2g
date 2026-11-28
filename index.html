@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>w2g — watch together</title>
-<meta name="description" content="Watch the same video file together, peer-to-peer.">
+<meta name="description" content="Watch a video together with friends, peer-to-peer. One link, no sign-up.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0a0a0d">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230a0a0d'/%3E%3Ctext x='8' y='12' font-family='sans-serif' font-size='11' font-weight='bold' fill='%232ee66b' text-anchor='middle'%3Ew%3C/text%3E%3C/svg%3E">
@@ -23,15 +23,20 @@
   <section class="view center" id="viewLanding">
     <div class="landing">
       <h1 class="display">w2g</h1>
-      <p class="lede" id="lede">watch the same video file together, peer-to-peer.</p>
+      <p class="lede" id="lede">watch a video together, peer-to-peer. one link, no sign-up.</p>
       <div class="field">
         <label class="lbl" for="nameInput">Your name</label>
         <input type="text" id="nameInput" placeholder="name" maxlength="24" autocomplete="nickname" autocapitalize="words">
+      </div>
+      <div class="field hidden" id="joinField">
+        <label class="lbl" for="joinInput">Invite link</label>
+        <input type="text" id="joinInput" placeholder="paste the invite link (or a manual code)" spellcheck="false" autocapitalize="none" autocorrect="off" autocomplete="off">
       </div>
       <div class="landing-actions">
         <button class="btn btn-green" id="btnHost">Start a room</button>
         <button class="btn" id="btnJoin">Join a room</button>
       </div>
+      <p class="hint" id="landingHint">Your video never goes through a server. It plays on your computer and goes straight to your friends.</p>
     </div>
   </section>
 
@@ -43,100 +48,126 @@
           <video id="video" playsinline preload="metadata"></video>
 
           <div class="stage-empty" id="stageEmpty">
-            <p class="hidden" id="stageHint"></p>
+            <p id="stageEmptyText">Pick a video from your computer. Everyone you invite watches in sync.</p>
             <label class="btn btn-green" for="fileInput">Choose a video</label>
+            <button type="button" class="btn" id="btnCopyEmpty">Copy invite link</button>
+            <p class="hint">or drop a file here</p>
           </div>
 
-          <div class="stage-empty hidden" id="stageRemote">
-            <p id="stageRemoteText">Waiting for the host</p>
-            <button class="btn btn-green hidden" id="btnWatch">Watch</button>
-          </div>
+          <div class="stage-empty hidden" id="stagePicker"></div>
 
-          <div class="stage-flag hidden" id="stagePaused">Paused</div>
+          <div class="stage-flag hidden" id="stageBadge"></div>
+
+          <button type="button" class="stage-tap hidden" id="stageTap">Tap to start playback</button>
+
+          <div class="controls" id="controls">
+            <button type="button" class="icon-btn" id="btnPlay" aria-label="Play" title="Play (space)">
+              <svg class="i-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+              <svg class="i-pause" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+            </button>
+            <span class="stat ctl-time"><b id="statTime">00:00</b><span class="dim"> / </span><span id="statDur">00:00</span></span>
+            <input type="range" id="seek" class="range seek" min="0" max="1000" value="0" step="1" aria-label="Seek" disabled>
+            <span class="vol" id="volWrap">
+              <button type="button" class="icon-btn" id="btnMute" aria-label="Mute" title="Mute (m)">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path class="i-wave" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="i-wave" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+              </button>
+              <input type="range" id="vol" class="range vol-range" min="0" max="100" value="100" aria-label="Volume">
+            </span>
+            <button type="button" class="icon-btn" id="btnFullscreen" aria-label="Fullscreen" title="Fullscreen (f)" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+            </button>
+          </div>
         </div>
 
         <div class="under-stage">
           <div class="transport">
             <span class="t-file" id="fileName">&mdash;</span>
             <div class="transport-right">
-              <span class="stat"><b id="statTime">00:00</b><span class="dim"> / </span><span id="statDur">00:00</span></span>
-              <button type="button" class="chip" id="changeFile">Change video</button>
-              <button type="button" class="icon-btn" id="btnFullscreen" aria-label="Fullscreen" title="Fullscreen" aria-pressed="false">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-              </button>
+              <span class="stat" id="syncNote"></span>
+              <button type="button" class="chip hidden" id="changeFile">Change video</button>
+              <button type="button" class="chip hidden" id="btnSource">Change how I watch</button>
             </div>
           </div>
-          <div class="bar"><div class="bar-fill" id="progressFill"></div></div>
         </div>
 
-        <details class="rail" id="connectPanel" open>
+        <!-- host: invite + people -->
+        <details class="rail" id="hostPanel" open>
           <summary>
-            <span class="rail-title">Connection</span>
-            <span class="rail-state" id="railState">creating room…</span>
+            <span class="rail-title">Invite &amp; people</span>
+            <span class="rail-state" id="railState">opening room…</span>
             <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           </summary>
           <div class="rail-body">
-
-            <div class="step hidden" id="stepHost">
-              <div class="field">
-                <label class="lbl" for="inviteOut">Invite link</label>
-                <div class="code-row">
-                  <textarea id="inviteOut" readonly spellcheck="false" autocapitalize="none" autocorrect="off" placeholder="Creating room…"></textarea>
-                  <div class="code-actions">
-                    <button type="button" class="chip hidden" id="btnShare" aria-label="share invite link">Share</button>
-                    <button type="button" class="chip" data-copy="inviteOut" aria-label="copy invite link">Copy</button>
-                  </div>
-                </div>
-                <p class="hint">Send this link to the other person. You can pick a video before or after they join.</p>
-              </div>
-              <div class="field">
-                <label class="lbl" for="replyIn">Their reply</label>
-                <div class="code-row">
-                  <textarea id="replyIn" spellcheck="false" autocapitalize="none" autocorrect="off" placeholder="Paste the reply code here"></textarea>
-                  <div class="code-actions">
-                    <button type="button" class="chip" data-paste="replyIn" aria-label="paste reply">Paste</button>
-                  </div>
+            <div class="field">
+              <label class="lbl" for="inviteOut">Invite link</label>
+              <div class="code-row">
+                <input type="text" id="inviteOut" class="link-field" readonly spellcheck="false" placeholder="creating your link…">
+                <div class="code-actions">
+                  <button type="button" class="chip" id="btnCopy">Copy</button>
                 </div>
               </div>
-              <div class="btn-row">
-                <button class="btn btn-green" id="btnFinish">Connect</button>
-                <button class="btn" id="btnResetHost">New room</button>
+              <div class="share-row">
+                <a class="chip" id="btnWhatsapp" target="_blank" rel="noopener">WhatsApp</a>
+                <a class="chip" id="btnTelegram" target="_blank" rel="noopener">Telegram</a>
+                <button type="button" class="chip hidden" id="btnShare">Share…</button>
               </div>
+              <p class="hint">One link for everyone, up to 6 people. It keeps working if someone drops or you refresh, until you leave the room.</p>
             </div>
 
-            <div class="step hidden" id="stepGuest">
-              <div class="field">
-                <label class="lbl" for="inviteIn">Invite link</label>
-                <div class="code-row">
-                  <textarea id="inviteIn" spellcheck="false" autocapitalize="none" autocorrect="off" placeholder="Paste the invite link or code"></textarea>
-                  <div class="code-actions">
-                    <button type="button" class="chip" data-paste="inviteIn" aria-label="paste invite">Paste</button>
-                  </div>
-                </div>
-              </div>
-              <div class="btn-row">
-                <button class="btn btn-green" id="btnAnswer">Generate reply</button>
-                <button class="btn" id="btnResetGuest">New room</button>
-              </div>
-              <div class="field hidden" id="replyWrap">
-                <label class="lbl" for="replyOut">Send this reply back</label>
-                <div class="code-row">
-                  <textarea id="replyOut" readonly spellcheck="false" autocapitalize="none" autocorrect="off"></textarea>
-                  <div class="code-actions">
-                    <button type="button" class="chip" data-copy="replyOut" aria-label="copy reply code">Copy</button>
-                  </div>
-                </div>
-                <p class="hint">Copy it and send it to the host. The room connects when they paste it.</p>
-              </div>
+            <div class="field">
+              <span class="lbl">People</span>
+              <div class="people" id="peerList"><p class="hint">Nobody has joined yet.</p></div>
             </div>
 
-            <div class="connected-note hidden" id="connectedNote">
-              <span class="ok"></span>
-              <span>You are connected</span>
-              <button type="button" class="chip" id="btnResetConnected">Start over</button>
-            </div>
+            <label class="check"><input type="checkbox" id="chkControl" checked> Let everyone play, pause and seek</label>
 
+            <details class="sub" id="manualHost">
+              <summary>Invite link not working? Connect with codes</summary>
+              <div class="sub-body">
+                <p class="hint">Works without any invite service. One code at a time: send them your code, they send one back.</p>
+                <div class="btn-row"><button class="btn" id="btnMakeCode">Make an invite code</button></div>
+                <div class="field hidden" id="codeWrap">
+                  <label class="lbl" for="codeOut">1. Send this code</label>
+                  <div class="code-row">
+                    <textarea id="codeOut" readonly spellcheck="false"></textarea>
+                    <div class="code-actions"><button type="button" class="chip" id="btnCopyCode">Copy</button></div>
+                  </div>
+                </div>
+                <div class="field hidden" id="codeReplyWrap">
+                  <label class="lbl" for="codeReply">2. Paste their reply</label>
+                  <div class="code-row">
+                    <textarea id="codeReply" spellcheck="false" autocapitalize="none" autocorrect="off" placeholder="paste the reply code"></textarea>
+                    <div class="code-actions"><button type="button" class="chip" id="btnPasteReply">Paste</button></div>
+                  </div>
+                  <div class="btn-row"><button class="btn btn-green" id="btnAcceptReply">Connect</button></div>
+                </div>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <!-- guest: connection details -->
+        <details class="rail hidden" id="guestPanel" open>
+          <summary>
+            <span class="rail-title">Room</span>
+            <span class="rail-state" id="guestState">connecting…</span>
+            <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="rail-body">
+            <div class="field">
+              <span class="lbl">People</span>
+              <div class="people" id="memberList"><p class="hint">Connecting…</p></div>
+            </div>
+            <div class="field hidden" id="manualReplyWrap">
+              <label class="lbl" for="replyOut">Send this reply code back to the host</label>
+              <div class="code-row">
+                <textarea id="replyOut" readonly spellcheck="false"></textarea>
+                <div class="code-actions"><button type="button" class="chip" id="btnCopyReply">Copy</button></div>
+              </div>
+              <p class="hint">You connect as soon as the host pastes it.</p>
+            </div>
             <div class="error hidden" id="connectError" role="alert"></div>
+            <div class="btn-row"><button class="btn" id="btnRetry">Try again</button></div>
           </div>
         </details>
       </div>
@@ -160,7 +191,7 @@
         <span class="unread" id="chatUnread" hidden></span>
       </button>
 
-      <input type="file" id="fileInput" accept="video/*" hidden>
+      <input type="file" id="fileInput" accept="video/*,.mkv,.avi,.mov,.m4v,.webm" hidden>
     </div>
   </section>
 

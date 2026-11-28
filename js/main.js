@@ -1,970 +1,102 @@
-import { Link } from './rtc.js';
+import { Room } from './room.js';
 import { Chat } from './chat.js';
 import { LocalPlayer } from './player.js';
-
-const $ = id => document.getElementById(id);
+import { $, randomId, parseInvite, fmtTime, fmtBytes, clean, clamp } from './util.js';
 
 const UI = {
   statusPill: $('statusPill'), statusText: $('statusText'), btnHome: $('btnHome'),
 
-  landing: $('viewLanding'), room: $('viewRoom'),
-  lede: $('lede'), nameInput: $('nameInput'),
-  btnHost: $('btnHost'), btnJoin: $('btnJoin'),
+  landing: $('viewLanding'), room: $('viewRoom'), lede: $('lede'),
+  nameInput: $('nameInput'), joinField: $('joinField'), joinInput: $('joinInput'),
+  btnHost: $('btnHost'), btnJoin: $('btnJoin'), landingHint: $('landingHint'),
 
-  video: $('video'), fileInput: $('fileInput'), changeFile: $('changeFile'),
-  stageEmpty: $('stageEmpty'), stageRemote: $('stageRemote'),
-  stageRemoteText: $('stageRemoteText'), stageHint: $('stageHint'),
-  btnWatch: $('btnWatch'),
-  stagePaused: $('stagePaused'),
-  fileName: $('fileName'), statTime: $('statTime'), statDur: $('statDur'),
-  progressFill: $('progressFill'),
+  stage: $('stage'), video: $('video'), fileInput: $('fileInput'),
+  stageEmpty: $('stageEmpty'), stageEmptyText: $('stageEmptyText'), btnCopyEmpty: $('btnCopyEmpty'),
+  stagePicker: $('stagePicker'), stageBadge: $('stageBadge'), stageTap: $('stageTap'),
+  controls: $('controls'), btnPlay: $('btnPlay'), seek: $('seek'),
+  statTime: $('statTime'), statDur: $('statDur'),
+  volWrap: $('volWrap'), btnMute: $('btnMute'), vol: $('vol'),
+  btnFullscreen: $('btnFullscreen'),
+  fileName: $('fileName'), syncNote: $('syncNote'),
+  changeFile: $('changeFile'), btnSource: $('btnSource'),
 
-  connectError: $('connectError'),
-  connectPanel: $('connectPanel'), railState: $('railState'),
-  stepHost: $('stepHost'), stepGuest: $('stepGuest'),
-  inviteOut: $('inviteOut'), replyIn: $('replyIn'), btnFinish: $('btnFinish'),
-  btnResetHost: $('btnResetHost'), btnShare: $('btnShare'),
-  inviteIn: $('inviteIn'), btnAnswer: $('btnAnswer'), btnResetGuest: $('btnResetGuest'),
-  replyWrap: $('replyWrap'), replyOut: $('replyOut'),
-  connectedNote: $('connectedNote'), btnResetConnected: $('btnResetConnected'),
+  hostPanel: $('hostPanel'), railState: $('railState'),
+  inviteOut: $('inviteOut'), btnCopy: $('btnCopy'), btnShare: $('btnShare'),
+  btnWhatsapp: $('btnWhatsapp'), btnTelegram: $('btnTelegram'),
+  peerList: $('peerList'), chkControl: $('chkControl'),
+  manualHost: $('manualHost'), btnMakeCode: $('btnMakeCode'),
+  codeWrap: $('codeWrap'), codeOut: $('codeOut'), btnCopyCode: $('btnCopyCode'),
+  codeReplyWrap: $('codeReplyWrap'), codeReply: $('codeReply'),
+  btnPasteReply: $('btnPasteReply'), btnAcceptReply: $('btnAcceptReply'),
 
-  chatPanel: $('chatPanel'), chatList: $('chatList'),
-  chatText: $('chatText'), btnSend: $('btnSend'),
+  guestPanel: $('guestPanel'), guestState: $('guestState'), memberList: $('memberList'),
+  manualReplyWrap: $('manualReplyWrap'), replyOut: $('replyOut'), btnCopyReply: $('btnCopyReply'),
+  connectError: $('connectError'), btnRetry: $('btnRetry'),
+
+  chatList: $('chatList'), chatText: $('chatText'), btnSend: $('btnSend'),
   btnChatToggle: $('btnChatToggle'), chatBubble: $('chatBubble'), chatUnread: $('chatUnread'),
-
-  roomShell: $('roomShell'), btnFullscreen: $('btnFullscreen'),
-
-  toasts: $('toasts'),
+  roomShell: $('roomShell'), toasts: $('toasts'),
 };
-
-let sessionSeq = 0;
 
 const state = {
+  room: null,
   role: null,
-  link: null,
-  connected: false,
-  saidHello: false,
-  remoteStream: null,
-  peerName: '',
-  lastStateAt: 0,
-  watchLock: null,
-  pendingInvite: '',
-  swapping: false,
   name: savedName(),
+  pendingInvite: null,   // parsed invite from a link
+  src: { mode: 'none', verified: null, transfer: null, meta: null },
+  streamReady: false,
+  scrubbing: false,
+  manualPid: '',
+  watchLock: null,
+  lastPath: null,
+  peers: [],
 };
 
-const player = new LocalPlayer(UI.video, onLocalState);
+const player = new LocalPlayer(UI.video);
 const chat = new Chat({ list: UI.chatList, input: UI.chatText, send: UI.btnSend });
-
 UI.nameInput.value = state.name;
 
-/* ── fullscreen + the fading overlay chat ─────────────────── */
-
-const CHAT_IDLE_MS = 4500;
-let chatTimer = null;
-
-function isFullscreen() {
-  return document.fullscreenElement === UI.roomShell;
-}
-
-async function toggleFullscreen() {
-  try {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen();
-      return;
-    }
-    if (!UI.roomShell.requestFullscreen) {
-      toast('fullscreen is not supported in this browser', 'warn');
-      return;
-    }
-    await UI.roomShell.requestFullscreen({ navigationUI: 'hide' });
-  } catch {
-    toast('could not enter fullscreen', 'err');
-  }
-}
-
-function exitFullscreen() {
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-}
-
-function isChatHidden() {
-  return UI.roomShell.classList.contains('chat-hidden');
-}
-
-function setChatHidden(hidden, { schedule = true } = {}) {
-  UI.roomShell.classList.toggle('chat-hidden', hidden);
-  UI.btnChatToggle.setAttribute('aria-label', hidden ? 'Show chat' : 'Hide chat');
-  UI.btnChatToggle.title = hidden ? 'Show chat' : 'Hide chat';
-
-  if (hidden) {
-    clearChatTimer();
-    if (document.activeElement === UI.chatText) UI.chatText.blur();
-    return;
-  }
-
-  clearUnread();
-  if (schedule) scheduleChatHide();
-}
-
-function scheduleChatHide() {
-  clearChatTimer();
-  if (!isFullscreen() || isChatHidden()) return;
-
-  chatTimer = setTimeout(() => {
-    if (isFullscreen() && !isChatHidden()) setChatHidden(true);
-  }, CHAT_IDLE_MS);
-}
-
-function clearChatTimer() {
-  if (chatTimer) clearTimeout(chatTimer);
-  chatTimer = null;
-}
-
-function clearUnread() {
-  UI.chatUnread.hidden = true;
-  UI.chatBubble.classList.remove('has-unread');
-}
-
-function noteIncomingMessage() {
-  if (!isFullscreen()) return;
-  if (!isChatHidden()) {
-    scheduleChatHide();
-    return;
-  }
-  // Chat is out of the way: quietly flag the bubble instead of opening it.
-  UI.chatUnread.hidden = false;
-  UI.chatBubble.classList.remove('has-unread');
-  void UI.chatBubble.offsetWidth;
-  UI.chatBubble.classList.add('has-unread');
-}
-
-UI.btnFullscreen.addEventListener('click', toggleFullscreen);
-UI.video.addEventListener('dblclick', toggleFullscreen);
-
-UI.chatBubble.addEventListener('click', () => {
-  setChatHidden(false);
-  if (isFullscreen()) UI.chatText.focus();
-});
-
-UI.btnChatToggle.addEventListener('click', () => setChatHidden(!isChatHidden()));
-
-UI.chatText.addEventListener('focus', () => {
-  setChatHidden(false, { schedule: false });
-  scheduleChatHide();
-});
-UI.chatText.addEventListener('input', scheduleChatHide);
-UI.chatText.addEventListener('keydown', scheduleChatHide);
-UI.chatText.addEventListener('blur', () => {
-  if (isFullscreen()) scheduleChatHide();
-});
-
-UI.roomShell.addEventListener('pointermove', () => {
-  if (isFullscreen() && !isChatHidden()) scheduleChatHide();
-});
-UI.roomShell.addEventListener('pointerdown', () => {
-  if (isFullscreen() && !isChatHidden()) scheduleChatHide();
-});
-
-document.addEventListener('fullscreenchange', () => {
-  const fs = isFullscreen();
-  UI.btnFullscreen.setAttribute('aria-pressed', String(fs));
-  UI.btnFullscreen.title = fs ? 'Exit fullscreen' : 'Fullscreen';
-  UI.btnFullscreen.setAttribute('aria-label', fs ? 'Exit fullscreen' : 'Fullscreen');
-  UI.video.controls = fs ? true : state.role === 'host';
-
-  setChatHidden(false, { schedule: false });
-  if (fs) scheduleChatHide();
-  else clearChatTimer();
-});
-
-
-/* ── landing ──────────────────────────────────────────────── */
-
-UI.btnHost.addEventListener('click', () => beginHost());
-UI.btnJoin.addEventListener('click', () => beginGuest(state.pendingInvite));
-
-UI.nameInput.addEventListener('input', () => {
-  UI.nameInput.classList.remove('invalid');
-  UI.nameInput.placeholder = 'name';
-  state.name = UI.nameInput.value.trim().slice(0, 24);
-});
-
-UI.nameInput.addEventListener('change', () => {
-  state.name = UI.nameInput.value.trim().replace(/\s+/g, ' ').slice(0, 24);
-  persistName(state.name);
-});
-
-UI.nameInput.addEventListener('keydown', ev => {
-  if (ev.key !== 'Enter') return;
-  ev.preventDefault();
-  (state.pendingInvite ? UI.btnJoin : UI.btnHost).click();
-});
-
-function beginHost(restore = false) {
-  if (!requireName()) return;
-  state.role = 'host';
-  state.pendingInvite = '';
-  state.peerName = '';
-  openRoom();
-  chat.clear();
-  saveRoom({ invite: '' });
-
-  // Drop anything left over from a guest session.
-  UI.video.srcObject = null;
-  delete UI.video.dataset.live;
-
-  UI.stepHost.classList.remove('hidden');
-  UI.stepGuest.classList.add('hidden');
-  UI.changeFile.classList.remove('hidden');
-  UI.video.controls = true;
-  UI.connectPanel.open = true;
-  UI.railState.textContent = 'creating room…';
-  setStatus('idle');
-
-  // Create room immediately (data channel only, no video needed)
-  startHostSession();
-
-  if (restore) showHint('session restored — choose a video to start streaming');
-  else UI.stageHint.classList.add('hidden');
-}
-
-function beginGuest(invite = '', restore = false) {
-  if (!requireName()) return;
-  state.role = 'guest';
-  state.pendingInvite = '';
-  state.peerName = '';
-  const previousInvite = restore ? (savedRoom()?.invite || '') : '';
-  const keptInvite = invite || previousInvite;
-  openRoom();
-  chat.clear();
-  saveRoom({ invite: keptInvite });
-
-  // A guest never plays local media.
-  UI.video.srcObject = null;
-  delete UI.video.dataset.live;
-  if (player.url) player.release();
-
-  UI.stepGuest.classList.remove('hidden');
-  UI.stepHost.classList.add('hidden');
-  UI.changeFile.classList.add('hidden');
-  UI.stageEmpty.classList.add('hidden');
-  UI.stageHint.classList.add('hidden');
-  UI.stageRemote.classList.remove('hidden');
-  UI.stageRemoteText.textContent = 'no stream';
-  UI.btnWatch.classList.add('hidden');
-  UI.video.controls = false;
-  UI.fileName.textContent = '—';
-  UI.connectPanel.open = true;
-  UI.railState.textContent = 'paste the invite';
-  setStatus('idle');
-
-  if (keptInvite) UI.inviteIn.value = keptInvite;
-  if (invite && !restore) answerInvite();
-}
-
-function requireName() {
-  const name = UI.nameInput.value.trim().replace(/\s+/g, ' ').slice(0, 24);
-  if (!name) {
-    UI.nameInput.classList.add('invalid');
-    UI.nameInput.placeholder = 'enter a name';
-    UI.nameInput.focus();
-    return false;
-  }
-  UI.nameInput.classList.remove('invalid');
-  state.name = name;
-  persistName(name);
-  return true;
-}
-
-function persistName(name) {
-  try { localStorage.setItem('w2g:name', name); } catch { /* storage blocked */ }
-}
-
-function openRoom() {
-  UI.landing.classList.add('hidden');
-  UI.room.classList.remove('hidden');
-  setChatHidden(false, { schedule: false });
-  window.scrollTo(0, 0);
-}
-
-UI.btnHome.addEventListener('click', () => {
-  if (state.connected && !confirm('leave the session?')) return;
-  leaveRoom();
-  UI.room.classList.add('hidden');
-  UI.landing.classList.remove('hidden');
-  setStatus('idle');
-});
-
-/* ── host: create room (data channel only), then add video later ───── */
-
-async function startHostSession() {
-  teardownLink();
-  const seq = sessionSeq;
-  clearError();
-  resetCodes();
-  setStatus('connecting');
-  UI.connectPanel.open = true;
-  UI.railState.textContent = 'creating room…';
-  UI.inviteOut.placeholder = 'Building…';
-
-  try {
-    const link = new Link(handlers());
-    state.link = link;
-    const code = await link.hostOffer(); // no stream needed
-    if (seq !== sessionSeq) return;
-    UI.inviteOut.value = inviteLink(code);
-    UI.inviteOut.placeholder = 'Room created — send this link';
-    UI.replyIn.value = '';
-    setStatus('waiting');
-    UI.railState.textContent = 'waiting for the other person';
-  } catch (err) {
-    if (seq !== sessionSeq) return;
-    state.link?.close();
-    state.link = null;
-    UI.inviteOut.placeholder = 'Room creation failed';
-    fail(err.message);
-  }
-}
-
-function inviteLink(code) {
-  return `${location.origin}${location.pathname}#i.${code}`;
-}
-
-UI.btnFinish.addEventListener('click', async () => {
-  if (UI.btnFinish.disabled) return;
-  clearError();
-  const code = UI.replyIn.value.trim();
-  if (!code) return showError('paste the reply first');
-  if (!state.link) return showError('room not created');
-  setStatus('connecting');
-  UI.btnFinish.disabled = true;
-  UI.btnFinish.textContent = 'connecting…';
-  try {
-    await state.link.hostFinish(code);
-  } catch (err) {
-    fail(err.message);
-  } finally {
-    UI.btnFinish.disabled = false;
-    UI.btnFinish.textContent = 'Connect';
-  }
-});
-
-/* ── guest: answer an invite ──────────────────────────────── */
-
-UI.btnAnswer.addEventListener('click', answerInvite);
-
-UI.replyIn.addEventListener('keydown', ev => {
-  if (ev.key === 'Enter' && !ev.shiftKey) {
-    ev.preventDefault();
-    UI.btnFinish.click();
-  }
-});
-
-UI.inviteIn.addEventListener('keydown', ev => {
-  if (ev.key === 'Enter' && !ev.shiftKey) {
-    ev.preventDefault();
-    UI.btnAnswer.click();
-  }
-});
-
-// A read-only code is meant to be selected as a whole, not edited.
-for (const field of [UI.inviteOut, UI.replyOut]) {
-  field.addEventListener('focus', () => field.select());
-  field.addEventListener('click', () => field.select());
-}
-
-async function answerInvite() {
-  if (UI.btnAnswer.disabled) return;
-  clearError();
-  const code = UI.inviteIn.value.trim();
-  if (!code) return showError('paste the invite first');
-  saveRoom({ invite: code });
-
-  teardownLink();
-  const seq = sessionSeq;
-  setStatus('connecting');
-  UI.connectPanel.open = true;
-  UI.railState.textContent = 'building reply…';
-  UI.btnAnswer.disabled = true;
-  UI.btnAnswer.textContent = 'Building…';
-
-  try {
-    const link = new Link(handlers());
-    state.link = link;
-    const reply = await link.guestAnswer(code);
-    if (seq !== sessionSeq) return;
-    UI.replyOut.value = reply;
-    UI.replyWrap.classList.remove('hidden');
-    UI.stageRemoteText.textContent = 'Send the reply code back to the host';
-    setStatus('waiting');
-    UI.railState.textContent = 'waiting for the host';
-  } catch (err) {
-    if (seq !== sessionSeq) return;
-    teardownLink();
-    fail(err.message);
-  } finally {
-    if (seq === sessionSeq) {
-      UI.btnAnswer.disabled = false;
-      UI.btnAnswer.textContent = 'Generate reply';
-    }
-  }
-}
-
-/* ── one link, many events ────────────────────────────────── */
-
-function handlers() {
-  return {
-    onState: onPeerState,
-    onOpen: onChannelOpen,
-    onClose: onChannelClose,
-    onData: onChannelData,
-    onStream: onRemoteStream,
-  };
-}
-
-function onPeerState(s) {
-  if (s === 'connected') {
-    setStatus('connected');
-  } else if (s === 'connecting' || s === 'new') {
-    setStatus('connecting');
-  } else if (s === 'disconnected') {
-    setStatus('connecting');
-  } else if (s === 'failed') {
-    setStatus('error');
-    UI.railState.textContent = 'connection failed';
-    showError('connection failed');
-  } else if (s === 'closed') {
-    setStatus('idle');
-  }
-}
-
-function onChannelOpen() {
-  state.connected = true;
-  state.saidHello = false;
-
-  chat.setEnabled(true);
-  UI.stepHost.classList.add('hidden');
-  UI.stepGuest.classList.add('hidden');
-  UI.connectedNote.classList.remove('hidden');
-  UI.connectPanel.open = false; // the codes are done; get out of the way
-  UI.railState.textContent = 'connected';
-  setStatus('connected');
-  clearError();
-
-  sendHello();
-
-  if (state.role === 'host') {
-    // A video may have been chosen before the room was live. Attach it now.
-    if (player.meta) {
-      try {
-        const stream = player.capture();
-        state.link?.setStream(stream);
-      } catch (err) {
-        toast(err.message, 'err');
-      }
-      state.link?.send({ t: 'meta', name: player.meta.name, duration: player.meta.duration });
-      const snap = player.snapshot();
-      state.link?.send({
-        t: 'state',
-        paused: snap.paused,
-        time: snap.time,
-        duration: snap.duration,
-      });
-    }
-    grabWakeLock();
-  }
-}
-
-function onChannelClose() {
-  teardownLink();
-  state.connected = false;
-  state.saidHello = false;
-  state.peerName = '';
-  chat.setEnabled(false);
-  chat.clear();
-  UI.connectedNote.classList.add('hidden');
-  hidePaused();
-  UI.connectPanel.open = true;
-  UI.railState.textContent = 'disconnected';
-
-  // The old codes are dead. Build a fresh room on the host, and let the
-  // guest start over with a new one.
-  if (state.role === 'host' && !state.swapping) {
-    UI.stepHost.classList.remove('hidden');
-    UI.stepGuest.classList.add('hidden');
-    startHostSession();
-    return;
-  }
-
-  resetCodes();
-  if (state.role === 'guest') {
-    state.remoteStream = null;
-    UI.video.srcObject = null;
-    delete UI.video.dataset.live;
-    UI.stepGuest.classList.remove('hidden');
-    UI.stepHost.classList.add('hidden');
-    UI.stageRemote.classList.remove('hidden');
-    UI.stageRemoteText.textContent = 'no stream';
-    UI.btnWatch.classList.add('hidden');
-  } else if (state.role === 'host') {
-    UI.stepHost.classList.remove('hidden');
-    UI.stepGuest.classList.add('hidden');
-  }
-  setStatus('idle');
-}
-
-function onChannelData(msg) {
-  if (!msg || typeof msg !== 'object') return;
-
-  switch (msg.t) {
-    case 'hello':
-      state.peerName = clean(msg.name, 24);
-      if (!state.saidHello) sendHello();
-      break;
-    case 'chat': {
-      const text = clean(msg.text, 2000);
-      if (!text) return;
-      chat.add({
-        name: clean(msg.name, 24) || state.peerName || 'peer',
-        text,
-        ts: msg.ts,
-      });
-      noteIncomingMessage();
-      break;
-    }
-    case 'state':
-      renderRemoteState(msg);
-      break;
-    case 'meta':
-      UI.fileName.textContent = clean(msg.name, 200) || '—';
-      UI.statDur.textContent = fmtTime(Number(msg.duration));
-      break;
-  }
-}
-
-function submitCode(field) {
-  if (field.value.trim().length < 20) return;
-  setTimeout(() => {
-    if (field === UI.inviteIn) answerInvite();
-    else if (field === UI.replyIn) UI.btnFinish.click();
-  }, 0);
-}
-
-for (const field of [UI.inviteIn, UI.replyIn]) {
-  field.addEventListener('paste', () => setTimeout(() => submitCode(field), 0));
-}
-
-function sendHello() {
-  state.saidHello = true;
-  state.link?.send({ t: 'hello', name: state.name });
-}
-
-function onRemoteStream(stream) {
-  if (state.role !== 'guest') return;
-  state.remoteStream = stream;
-  UI.stageRemote.classList.remove('hidden');
-  UI.stageRemoteText.textContent = 'stream ready';
-  UI.btnWatch.classList.remove('hidden');
-}
-
-UI.btnWatch.addEventListener('click', async () => {
-  if (!state.remoteStream) return;
-  UI.video.removeAttribute('src');
-  UI.video.srcObject = state.remoteStream;
-  UI.video.dataset.live = '1';
-  UI.video.controls = false;
-  try {
-    await UI.video.play();
-    UI.stageRemote.classList.add('hidden');
-  } catch {
-    UI.video.controls = true;
-    toast('press play to start', 'warn');
-  }
-});
-
-UI.video.addEventListener('play', () => {
-  if (state.role === 'guest' && state.remoteStream) {
-    UI.stageRemote.classList.add('hidden');
-  }
-});
-
-/* ── host: pick/change video file ─────────────────────────── */
-
-UI.fileInput.addEventListener('change', async ev => {
-  const file = ev.target.files?.[0];
-  ev.target.value = '';
-  if (!file || state.role !== 'host') return;
-  clearError();
-
-  try {
-    player.stopCapture();
-    const meta = await player.load(file);
-    showHostFile(meta.name, meta.duration);
-
-    if (!state.connected) {
-      // Room not ready yet — will stream when connection opens
-      return;
-    }
-
-    const stream = player.capture();
-    await state.link?.setStream(stream);
-
-    state.link?.send({ t: 'meta', name: meta.name, duration: meta.duration });
-
-    const snap = player.snapshot();
-    state.link?.send({
-      t: 'state',
-      paused: snap.paused,
-      time: snap.time,
-      duration: snap.duration,
-    });
-    setStatus('connected');
-  } catch (err) {
-    if (state.connected) toast(err.message, 'err');
-    else fail(err.message);
-    if (!player.meta) {
-      UI.fileName.textContent = '—';
-      UI.statDur.textContent = '00:00';
-      UI.statTime.textContent = '00:00';
-      setProgress(0);
-      UI.stageEmpty.classList.remove('hidden');
-      UI.stageRemote.classList.add('hidden');
-    }
-  }
-});
-
-UI.changeFile.addEventListener('click', () => UI.fileInput.click());
-
-function showHostFile(name, duration) {
-  UI.stageHint.classList.add('hidden');
-  UI.stageEmpty.classList.add('hidden');
-  UI.stageRemote.classList.add('hidden');
-  UI.fileName.textContent = name;
-  UI.statDur.textContent = fmtTime(duration);
-  UI.statTime.textContent = '00:00';
-  setProgress(0);
-}
-
-/* ── playback state ───────────────────────────────────────── */
-
-function onLocalState(s, ev) {
-  if (state.role !== 'host' || !s.hasMedia) return;
-
-  renderPosition(s.time, s.duration);
-
-  if (!state.connected) return;
-
-  const now = performance.now();
-  if (ev === 'timeupdate' && now - state.lastStateAt < 250) return;
-  state.lastStateAt = now;
-
-  state.link?.send({
-    t: 'state',
-    paused: s.paused,
-    time: s.time,
-    duration: s.duration,
-  });
-}
-
-function renderRemoteState(msg) {
-  const time = Number(msg.time) || 0;
-  const duration = Number(msg.duration) || 0;
-  renderPosition(time, duration);
-  UI.stagePaused.classList.toggle('hidden', !msg.paused || !state.connected);
-}
-
-function renderPosition(time, duration) {
-  UI.statTime.textContent = fmtTime(time);
-  UI.statDur.textContent = fmtTime(duration);
-  const pct = duration > 0 ? Math.min(100, (time / duration) * 100) : 0;
-  setProgress(pct);
-}
-
-function setProgress(percent) {
-  const scale = Math.max(0, Math.min(1, percent / 100));
-  UI.progressFill.style.transform = `scaleX(${scale.toFixed(4)})`;
-}
-
-function hidePaused() {
-  UI.stagePaused.classList.add('hidden');
-}
-
-function showHint(text) {
-  UI.stageHint.textContent = text;
-  UI.stageHint.classList.remove('hidden');
-}
-
-/* ── chat ─────────────────────────────────────────────────── */
-
-function sendChat() {
-  const text = UI.chatText.value.trim();
-  if (!text || !state.connected) return;
-  const sent = state.link?.send({ t: 'chat', name: state.name, text, ts: Date.now() });
-  if (!sent) return;
-  chat.add({ name: state.name, text, ts: Date.now(), self: true });
-  UI.chatText.value = '';
-  UI.chatText.focus();
-  scheduleChatHide();
-}
-
-UI.btnSend.addEventListener('click', sendChat);
-UI.chatText.addEventListener('keydown', ev => {
-  if (ev.key === 'Enter' && !ev.shiftKey) {
-    ev.preventDefault();
-    sendChat();
-  }
-});
-
-UI.chatText.addEventListener('focus', () => {
-  if (window.innerWidth > 860) return;
-  setTimeout(() => UI.chatText.scrollIntoView({ block: 'nearest' }), 120);
-});
-
-/* ── reset / teardown ─────────────────────────────────────── */
-
-UI.btnResetHost.addEventListener('click', resetSession);
-UI.btnResetGuest.addEventListener('click', resetSession);
-UI.btnResetConnected.addEventListener('click', resetSession);
-
-function leaveRoom() {
-  teardownLink();
-  exitFullscreen();
-  setChatHidden(false, { schedule: false });
-  clearError();
-  resetCodes();
-  hidePaused();
-  clearRoom();
-  state.remoteStream = null;
-  state.role = null;
-  state.peerName = '';
-
-  player.release();
-  UI.video.srcObject = null;
-  UI.video.controls = false;
-  delete UI.video.dataset.live;
-
-  chat.setEnabled(false);
-  chat.clear();
-  UI.connectedNote.classList.add('hidden');
-  UI.fileName.textContent = '—';
-  UI.statDur.textContent = '00:00';
-  UI.statTime.textContent = '00:00';
-  setProgress(0);
-
-  UI.lede.textContent = 'watch the same video file together, peer-to-peer.';
-  UI.btnHost.classList.remove('hidden');
-  UI.btnJoin.textContent = 'join a session';
-  state.pendingInvite = '';
-}
-
-function resetSession() {
-  const hadFile = !!player.url;
-  teardownLink();
-  exitFullscreen();
-  setChatHidden(false, { schedule: false });
-  clearError();
-  resetCodes();
-  hidePaused();
-  state.remoteStream = null;
-
-  UI.video.srcObject = null;
-  UI.video.controls = false;
-  delete UI.video.dataset.live;
-
-  chat.setEnabled(false);
-  chat.clear();
-  UI.connectedNote.classList.add('hidden');
-  UI.statTime.textContent = '00:00';
-  setProgress(0);
-  UI.connectPanel.open = true;
-  UI.railState.textContent = 'starting over…';
-
-  if (state.role === 'guest') {
-    UI.stageRemote.classList.remove('hidden');
-    UI.stageRemoteText.textContent = 'no stream';
-    UI.btnWatch.classList.add('hidden');
-  }
-
-  if (state.role === 'host' && hadFile) {
-    UI.stepHost.classList.remove('hidden');
-    UI.stepGuest.classList.add('hidden');
-    startHostSession();
-    return;
-  }
-
-  if (state.role === 'host') {
-    UI.stepHost.classList.remove('hidden');
-    UI.stepGuest.classList.add('hidden');
-  } else if (state.role === 'guest') {
-    UI.stepGuest.classList.remove('hidden');
-    UI.stepHost.classList.add('hidden');
-  }
-
-  setStatus('idle');
-}
-
-function teardownLink() {
-  sessionSeq += 1;
-  resetBusy();
-  if (state.link) {
-    try { state.link.close(); } catch { /* already gone */ }
-  }
-  state.link = null;
-  state.connected = false;
-  state.saidHello = false;
-  if (state.watchLock) {
-    try { state.watchLock.release(); } catch { /* already released */ }
-    state.watchLock = null;
-  }
-}
-
-function resetBusy() {
-  UI.btnAnswer.disabled = false;
-  UI.btnAnswer.textContent = 'Generate reply';
-  UI.btnFinish.disabled = false;
-  UI.btnFinish.textContent = 'Connect';
-}
-
-function resetCodes() {
-  UI.inviteOut.value = '';
-  UI.inviteOut.placeholder = 'Room not created yet';
-  UI.replyIn.value = '';
-  UI.inviteIn.value = '';
-  UI.replyOut.value = '';
-  UI.replyWrap.classList.add('hidden');
-}
-
-/* ── small helpers ────────────────────────────────────────── */
-
-function showError(text) {
-  UI.connectError.textContent = text;
-  UI.connectError.classList.remove('hidden');
-}
-
-function clearError() {
-  UI.connectError.classList.add('hidden');
-  UI.connectError.textContent = '';
-}
-
-function fail(message) {
-  const text = String(message || 'something went wrong');
-  showError(text);
-  setStatus('error');
-  toast(text, 'err');
-}
-
-function setStatus(text) {
-  UI.statusText.textContent = text === 'idle' ? 'ready' : text;
-  UI.statusPill.dataset.state = text;
+/* ── helpers ──────────────────────────────────────────────── */
+
+function h(tag, cls, ...kids) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  for (const k of kids) if (k != null) el.append(k);
+  return el;
 }
 
 function toast(message, kind = '') {
-  const el = document.createElement('div');
-  el.className = 'toast' + (kind ? ' ' + kind : '');
-  el.textContent = message;
+  const el = h('div', 'toast' + (kind ? ' ' + kind : ''), message);
   UI.toasts.append(el);
   setTimeout(() => el.remove(), 5000);
 }
 
-function fmtTime(seconds) {
-  let s = Number(seconds);
-  if (!Number.isFinite(s) || s < 0) s = 0;
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = Math.floor(s % 60);
-  const mm = String(m).padStart(2, '0');
-  const ss = String(sec).padStart(2, '0');
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-function clean(value, max = 40) {
-  if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+function setStatus(stateName, text) {
+  const label = { idle: 'ready', waiting: 'waiting', connecting: 'connecting', connected: 'connected', error: 'error' }[stateName] || stateName;
+  UI.statusText.textContent = text && stateName === 'connected' ? text : label;
+  UI.statusPill.dataset.state = stateName;
 }
 
 function savedName() {
-  try { return (localStorage.getItem('w2g:name') || '').trim().slice(0, 24); }
-  catch { return ''; }
+  try { return (localStorage.getItem('w2g:name') || '').trim().slice(0, 24); } catch { return ''; }
+}
+function persistName(name) {
+  try { localStorage.setItem('w2g:name', name); } catch { /* storage blocked */ }
 }
 
-/* ── room persists until the user explicitly leaves ───────── */
-
-const ROOM_KEY = 'w2g:room';
-
-function savedRoom() {
-  try {
-    const room = JSON.parse(sessionStorage.getItem(ROOM_KEY) || 'null');
-    return room && (room.role === 'host' || room.role === 'guest') ? room : null;
-  } catch {
-    return null;
-  }
+const SESSION_KEY = 'w2g:session';
+function saveSession(data) {
+  try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(data)); } catch { /* blocked */ }
 }
-
-function saveRoom(patch = {}) {
+function loadSession() {
   try {
-    const room = { ...(savedRoom() || {}), ...patch, role: state.role, name: state.name };
-    sessionStorage.setItem(ROOM_KEY, JSON.stringify(room));
-  } catch { /* storage blocked */ }
+    const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+    return s && (s.role === 'host' || s.role === 'guest') && /^[a-z0-9]{8,24}$/.test(s.roomId || '') ? s : null;
+  } catch { return null; }
 }
-
-function clearRoom() {
-  try { sessionStorage.removeItem(ROOM_KEY); } catch { /* storage blocked */ }
+function clearSession() {
+  try { sessionStorage.removeItem(SESSION_KEY); } catch { /* blocked */ }
 }
-
-/* ── clipboard ────────────────────────────────────────────── */
-
-document.addEventListener('click', async ev => {
-  const chip = ev.target.closest('[data-paste]');
-  if (!chip) return;
-  const target = document.getElementById(chip.dataset.paste);
-  try {
-    const text = (await navigator.clipboard.readText()).trim();
-    if (!text) return;
-    target.value = text;
-    target.dispatchEvent(new Event('input', { bubbles: true }));
-    target.focus();
-    submitCode(target);
-    const label = chip.textContent;
-    chip.textContent = 'pasted';
-    setTimeout(() => { chip.textContent = label; }, 1000);
-  } catch {
-    toast('paste failed', 'err');
-  }
-});
-
-document.addEventListener('click', async ev => {
-  const chip = ev.target.closest('[data-copy]');
-  if (!chip) return;
-  const target = document.getElementById(chip.dataset.copy);
-  const text = (target?.value ?? target?.textContent ?? '').trim();
-  if (!text) return;
-  const ok = await copyText(text);
-  if (!ok) {
-    toast('copy failed', 'err');
-    return;
-  }
-  const label = chip.textContent;
-  chip.classList.add('ok');
-  chip.textContent = 'copied';
-  setTimeout(() => {
-    chip.classList.remove('ok');
-    chip.textContent = label;
-  }, 1400);
-});
-
-if (navigator.share) UI.btnShare.classList.remove('hidden');
-
-UI.btnShare.addEventListener('click', async () => {
-  const url = UI.inviteOut.value.trim();
-  if (!url) return toast('room not created yet', 'warn');
-  try {
-    await navigator.share({ title: 'w2g — watch together', text: 'watch together', url });
-  } catch (err) {
-    if (err?.name === 'AbortError') return;
-    if (await copyText(url)) toast('invite copied');
-    else toast('could not share', 'err');
-  }
-});
 
 async function copyText(text) {
   try {
@@ -981,71 +113,906 @@ async function copyText(text) {
       const ok = document.execCommand('copy');
       el.remove();
       return ok;
-    } catch {
-      return false;
-    }
+    } catch { return false; }
   }
 }
 
-/* ── keep the host awake ──────────────────────────────────── */
+function flashChip(chip, text = 'copied') {
+  const label = chip.textContent;
+  chip.classList.add('ok');
+  chip.textContent = text;
+  setTimeout(() => { chip.classList.remove('ok'); chip.textContent = label; }, 1400);
+}
+
+/* ── landing ──────────────────────────────────────────────── */
+
+UI.nameInput.addEventListener('input', () => {
+  UI.nameInput.classList.remove('invalid');
+  UI.nameInput.placeholder = 'name';
+  state.name = UI.nameInput.value.trim().slice(0, 24);
+});
+UI.nameInput.addEventListener('change', () => {
+  state.name = clean(UI.nameInput.value, 24);
+  persistName(state.name);
+});
+UI.nameInput.addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter') return;
+  ev.preventDefault();
+  (state.pendingInvite ? UI.btnJoin : UI.btnHost).click();
+});
+
+function requireName() {
+  const name = clean(UI.nameInput.value, 24);
+  if (!name) {
+    UI.nameInput.classList.add('invalid');
+    UI.nameInput.placeholder = 'enter a name';
+    UI.nameInput.focus();
+    return false;
+  }
+  UI.nameInput.classList.remove('invalid');
+  state.name = name;
+  persistName(name);
+  return true;
+}
+
+UI.btnHost.addEventListener('click', () => startHost());
+
+UI.btnJoin.addEventListener('click', () => {
+  if (state.pendingInvite) { startFromInvite(state.pendingInvite); return; }
+  if (UI.joinField.classList.contains('hidden')) {
+    UI.joinField.classList.remove('hidden');
+    UI.btnJoin.textContent = 'Join';
+    UI.joinInput.focus();
+    return;
+  }
+  const parsed = parseInvite(UI.joinInput.value);
+  if (!parsed) { toast('That does not look like an invite link.', 'warn'); UI.joinInput.focus(); return; }
+  startFromInvite(parsed);
+});
+
+UI.joinInput.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter') { ev.preventDefault(); UI.btnJoin.click(); }
+});
+UI.joinInput.addEventListener('paste', () => {
+  setTimeout(() => {
+    if (parseInvite(UI.joinInput.value) && clean(UI.nameInput.value, 24)) UI.btnJoin.click();
+  }, 0);
+});
+
+function startFromInvite(parsed) {
+  if (!requireName()) return;
+  if (parsed.kind === 'code') startManualGuest(parsed.code);
+  else startGuest(parsed.roomId, undefined, parsed.relay);
+}
+
+UI.btnHome.addEventListener('click', () => {
+  if (state.room && !confirm('Leave the room?')) return;
+  leaveRoom();
+});
+
+/* ── starting and leaving ─────────────────────────────────── */
+
+function showRoom(role) {
+  state.role = role;
+  UI.landing.classList.add('hidden');
+  UI.room.classList.remove('hidden');
+  UI.hostPanel.classList.toggle('hidden', role !== 'host');
+  UI.guestPanel.classList.toggle('hidden', role !== 'guest');
+  UI.changeFile.classList.toggle('hidden', role !== 'host');
+  UI.volWrap.classList.toggle('hidden', role === 'host');
+  UI.btnRetry.classList.add('hidden');
+  UI.connectError.classList.add('hidden');
+  UI.manualReplyWrap.classList.add('hidden');
+  setChatHidden(false, { schedule: false });
+  chat.clear();
+  chat.setEnabled(false);
+  UI.fileName.textContent = '—';
+  UI.syncNote.textContent = '';
+  state.src = { mode: 'none', verified: null, transfer: null, meta: null };
+  state.streamReady = false;
+  window.scrollTo(0, 0);
+}
+
+function inviteUrl(roomId) {
+  let query = '';
+  try {
+    const relay = new URLSearchParams(location.search).get('relay');
+    if (relay) query = `?relay=${encodeURIComponent(relay)}`;
+  } catch { /* no query */ }
+  return `${location.origin}${location.pathname}${query}#r.${roomId}`;
+}
+
+function startHost(roomId = randomId(12)) {
+  if (!requireName()) return;
+  leaveRoom({ keepLanding: true });
+  const room = new Room({ role: 'host', roomId, name: state.name, player });
+  state.room = room;
+  showRoom('host');
+  attach(room);
+
+  const url = inviteUrl(roomId);
+  UI.inviteOut.value = url;
+  UI.btnWhatsapp.href = `https://wa.me/?text=${encodeURIComponent(`Watch together with me: ${url}`)}`;
+  UI.btnTelegram.href = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent('Watch together with me')}`;
+  UI.hostPanel.open = true;
+  UI.chkControl.checked = true;
+  renderPeers([]);
+  renderStage();
+  saveSession({ role: 'host', roomId, name: state.name });
+  room.openHost();
+}
+
+function startGuest(roomId, pid, relay = '') {
+  if (!requireName()) return;
+  leaveRoom({ keepLanding: true });
+  const room = new Room({ role: 'guest', roomId, name: state.name, pid, player, relay });
+  state.room = room;
+  showRoom('guest');
+  attach(room);
+  UI.guestState.textContent = 'connecting…';
+  renderStage();
+  saveSession({ role: 'guest', roomId, pid: room.pid, name: state.name });
+  room.openGuest();
+}
+
+async function startManualGuest(code) {
+  if (!requireName()) return;
+  leaveRoom({ keepLanding: true });
+  const room = new Room({ role: 'guest', roomId: randomId(12), name: state.name, player });
+  state.room = room;
+  showRoom('guest');
+  attach(room);
+  renderStage();
+  try {
+    UI.replyOut.value = await room.openManual(code);
+    UI.manualReplyWrap.classList.remove('hidden');
+    UI.guestPanel.open = true;
+  } catch (err) {
+    toast(err.message || 'that code did not work', 'err');
+    leaveRoom();
+  }
+}
+
+function leaveRoom({ keepLanding = false } = {}) {
+  const room = state.room;
+  if (room) {
+    state.room = null;
+    room.leave();
+  }
+  clearSession();
+  exitFullscreen();
+  releaseWakeLock();
+  player.release();
+  UI.video.srcObject = null;
+  UI.video.muted = false;
+  chat.clear();
+  chat.setEnabled(false);
+  state.src = { mode: 'none', verified: null, transfer: null, meta: null };
+  state.streamReady = false;
+  state.manualPid = '';
+  state.peers = [];
+  resetManualHost();
+  UI.inviteOut.value = '';
+  UI.codeReply.value = '';
+  UI.replyOut.value = '';
+  UI.stageBadge.classList.add('hidden');
+  UI.stageTap.classList.add('hidden');
+  UI.fileName.textContent = '—';
+  renderClock();
+
+  if (keepLanding) return;
+  UI.room.classList.add('hidden');
+  UI.landing.classList.remove('hidden');
+  UI.lede.textContent = 'watch a video together, peer-to-peer. one link, no sign-up.';
+  UI.btnHost.classList.remove('hidden');
+  UI.btnJoin.textContent = 'Join a room';
+  UI.joinField.classList.add('hidden');
+  UI.joinInput.value = '';
+  state.pendingInvite = null;
+  state.role = null;
+  setStatus('idle');
+}
+
+/* ── wiring a room to the page ────────────────────────────── */
+
+function attach(room) {
+  const live = fn => (...a) => { if (state.room === room) fn(...a); };
+
+  room.on('status', live(s => {
+    setStatus(s.state, s.text);
+    const text = s.text || s.state;
+    UI.railState.textContent = text;
+    UI.guestState.textContent = text;
+    chat.setEnabled(s.state === 'connected');
+    if (s.state === 'connected') grabWakeLock();
+    if (state.role === 'guest') {
+      const bad = s.state === 'error';
+      UI.connectError.textContent = bad ? s.text : '';
+      UI.connectError.classList.toggle('hidden', !bad);
+      UI.btnRetry.classList.toggle('hidden', !bad || room.hostClosed);
+      if (bad) UI.guestPanel.open = true;
+    }
+    renderStage();
+  }));
+
+  room.on('relay', live((s, why) => {
+    if (s === 'down') {
+      if (state.role === 'host') {
+        UI.inviteOut.placeholder = 'invite service unreachable';
+        UI.manualHost.open = true;
+        toast('Could not reach the invite service. Use manual codes below.', 'warn');
+      } else {
+        toast(`Could not reach the invite service${why ? ` (${why})` : ''}.`, 'err');
+        UI.btnRetry.classList.remove('hidden');
+      }
+    } else if (s === 'reconnecting') {
+      toast('Invite service dropped, reconnecting…', 'warn');
+    }
+  }));
+
+  room.on('peers', live(list => { state.peers = list; renderPeers(list); resolveManual(list); }));
+  room.on('members', live(renderMembers));
+  room.on('notice', live((text, kind) => toast(text, kind)));
+  room.on('chat', live(msg => {
+    chat.add(msg);
+    if (!msg.self && !msg.system) noteIncomingMessage();
+  }));
+  room.on('meta', live(meta => {
+    state.src.meta = meta;
+    UI.fileName.textContent = meta?.name || '—';
+    renderStage();
+  }));
+  room.on('source', live(src => {
+    if (src.mode !== state.src.mode) state.streamReady = false;
+    state.src = src;
+    UI.btnSource.classList.toggle('hidden', state.role !== 'guest' || src.mode === 'none');
+    renderStage();
+  }));
+  room.on('stream', live(stream => attachStream(stream)));
+  room.on('playstate', live(() => renderClock()));
+  room.on('perm', live(() => renderClock()));
+  room.on('blocked', live(() => UI.stageTap.classList.remove('hidden')));
+  room.on('path', live(info => {
+    state.lastPath = info;
+    UI.syncNote.textContent = info ? `${info.path}${info.rtt != null ? ` · ${info.rtt} ms` : ''}` : '';
+  }));
+}
+
+function attachStream(stream) {
+  const v = UI.video;
+  if (!stream) {
+    if (v.srcObject) { v.srcObject = null; }
+    v.removeAttribute('data-live');
+    state.streamReady = false;
+    return;
+  }
+  if (v.srcObject !== stream) v.srcObject = stream;
+  v.dataset.live = '1';
+  v.muted = UI.btnMute.dataset.muted === 'true';
+  v.play().catch(() => UI.stageTap.classList.remove('hidden'));
+}
+
+UI.video.addEventListener('playing', () => {
+  UI.stageTap.classList.add('hidden');
+  if (state.role === 'guest' && state.src.mode === 'stream' && !state.streamReady) {
+    state.streamReady = true;
+    renderStage();
+  }
+});
+
+UI.stageTap.addEventListener('click', async () => {
+  UI.stageTap.classList.add('hidden');
+  const room = state.room;
+  if (!room) return;
+  if (room.isHost) { UI.video.play().catch(() => {}); return; }
+  if (state.src.mode === 'local') await room.follower.resume();
+  else UI.video.play().catch(() => {});
+});
+
+/* ── stage: empty state, guest picker, badge ──────────────── */
+
+let pickerKey = '';
+let pickerRefs = null;
+
+function setNoMedia(on) { UI.stage.classList.toggle('no-media', on); }
+
+function renderStage() {
+  const room = state.room;
+  if (!room) { UI.stageEmpty.classList.add('hidden'); UI.stagePicker.classList.add('hidden'); UI.stage.classList.remove('picking'); return; }
+
+  if (room.isHost) {
+    const loaded = player.loaded;
+    UI.stageEmpty.classList.toggle('hidden', loaded);
+    UI.stagePicker.classList.add('hidden');
+    UI.stage.classList.remove('picking');
+    setNoMedia(!loaded);
+    UI.stageEmptyText.textContent = 'Pick a video from your computer. Everyone you invite watches in sync.';
+    badge('', '');
+    return;
+  }
+
+  UI.stageEmpty.classList.add('hidden');
+  const src = state.src;
+  const media = src.mode === 'local' || (src.mode === 'stream' && state.streamReady);
+  UI.stagePicker.classList.toggle('hidden', media);
+  UI.stage.classList.toggle('picking', !media);
+  setNoMedia(!media);
+
+  if (!media) buildPicker(room);
+
+  if (src.mode === 'local') {
+    if (room.status.state !== 'connected') badge('reconnecting…', 'warn');
+    else if (src.verified === false) badge('different file, sync may be off', 'warn');
+    else if (src.verified === null) badge('waiting for the host’s video', 'warn');
+    else badge('in sync with host', 'good');
+  } else if (src.mode === 'stream' && state.streamReady) {
+    badge(room.status.state === 'connected' ? 'live stream' : 'reconnecting…', room.status.state === 'connected' ? 'good' : 'warn');
+  } else {
+    badge('', '');
+  }
+}
+
+function badge(text, kind) {
+  UI.stageBadge.textContent = text;
+  UI.stageBadge.classList.toggle('hidden', !text);
+  UI.stageBadge.classList.remove('good', 'warn');
+  if (kind) UI.stageBadge.classList.add(kind);
+}
+
+function pickFile() { UI.fileInput.click(); }
+
+function buildPicker(room) {
+  const src = state.src;
+  const meta = src.meta;
+  const status = room.status;
+  const connected = status.state === 'connected';
+
+  let key;
+  if (room.hostClosed || status.state === 'error') key = `err:${status.text}`;
+  else if (!connected) key = `wait:${status.text}`;
+  else if (!meta) key = 'nometa';
+  else if (src.mode === 'file') key = 'file';
+  else if (src.mode === 'stream') key = 'stream';
+  else key = `opts:${meta.fp}:${meta.canStream}`;
+
+  if (key === pickerKey) { updateProgress(src); return; }
+  pickerKey = key;
+  pickerRefs = null;
+
+  const box = h('div', 'picker');
+  const note = text => h('p', 'pick-note', text);
+
+  if (key.startsWith('err:')) {
+    box.append(note(status.text || 'something went wrong'));
+    const back = h('button', 'btn', 'Back to start');
+    back.addEventListener('click', () => leaveRoom());
+    box.append(back);
+  } else if (key.startsWith('wait:')) {
+    box.append(note(status.text || 'connecting…'));
+  } else if (key === 'nometa') {
+    box.append(note('Connected. Waiting for the host to pick a video…'));
+    const pre = h('button', 'chip', 'I already have the file, open it now');
+    pre.addEventListener('click', pickFile);
+    box.append(pre);
+  } else if (key === 'file') {
+    box.append(h('div', 'pick-head', h('div', 'pick-title', meta.name), h('div', 'pick-meta', fmtBytes(meta.size))));
+    const bar = h('i');
+    const sub = h('div', 'pick-sub', 'starting…');
+    box.append(h('div', 'progress', bar), sub);
+    const cancel = h('button', 'chip', 'Cancel');
+    cancel.addEventListener('click', () => state.room?.cancelSource());
+    box.append(cancel);
+    pickerRefs = { bar, sub, last: { t: 0, got: 0, rate: 0 } };
+  } else if (key === 'stream') {
+    box.append(note('Starting the live stream. If the picture stays black, ask the host to press play.'));
+    const other = h('button', 'chip', 'Choose another way');
+    other.addEventListener('click', () => state.room?.cancelSource());
+    box.append(other);
+  } else {
+    box.append(h('div', 'pick-head', h('div', 'pick-title', meta.name), h('div', 'pick-meta', `${fmtBytes(meta.size)} · ${fmtTime(meta.dur)}`)));
+    const opts = h('div', 'pick-options');
+
+    const own = h('button', 'opt best', h('b', null, 'I have this file'), h('span', null, 'Open your own copy. Playback stays in sync with everyone. Best quality, no bandwidth used.'));
+    own.type = 'button';
+    own.addEventListener('click', pickFile);
+
+    const dl = h('button', 'opt', h('b', null, 'Download it from the host'), h('span', null, `${fmtBytes(meta.size)} straight from their computer, then you watch your own copy at full quality.`));
+    dl.type = 'button';
+    dl.addEventListener('click', () => state.room?.requestFile());
+
+    const live = h('button', 'opt', h('b', null, 'Watch the live stream'), h('span', null, meta.canStream
+      ? 'Nothing to download, but quality depends on the host’s upload speed.'
+      : 'Not available: the host’s browser cannot stream video.'));
+    live.type = 'button';
+    live.disabled = !meta.canStream;
+    live.addEventListener('click', () => state.room?.watchStream());
+
+    opts.append(own, dl, live);
+    box.append(opts);
+  }
+  UI.stagePicker.replaceChildren(box);
+  updateProgress(src);
+}
+
+function updateProgress(src) {
+  if (!pickerRefs || !src.transfer) return;
+  const { got, total } = src.transfer;
+  const r = pickerRefs;
+  r.bar.style.transform = `scaleX(${total ? clamp(got / total, 0, 1).toFixed(4) : 0})`;
+  const now = performance.now();
+  if (now - r.last.t > 700) {
+    if (r.last.t) r.last.rate = (got - r.last.got) / ((now - r.last.t) / 1000);
+    r.last.t = now;
+    r.last.got = got;
+  }
+  const pct = total ? Math.floor((got / total) * 100) : 0;
+  r.sub.textContent = `${pct}% · ${fmtBytes(got)} of ${fmtBytes(total)}${r.last.rate > 0 ? ` · ${fmtBytes(r.last.rate)}/s` : ''}`;
+}
+
+UI.btnSource.addEventListener('click', () => state.room?.cancelSource());
+
+/* ── files: picker, drag and drop ─────────────────────────── */
+
+UI.fileInput.addEventListener('change', ev => {
+  const file = ev.target.files?.[0];
+  ev.target.value = '';
+  if (file) handleFile(file);
+});
+UI.changeFile.addEventListener('click', pickFile);
+
+async function handleFile(file) {
+  const room = state.room;
+  if (!room) return;
+  try {
+    if (room.isHost) {
+      await room.setVideo(file);
+      renderStage();
+      renderClock();
+    } else {
+      await room.chooseLocalFile(file);
+    }
+  } catch (err) {
+    toast(`${err.message}. MP4 and WebM work best; MKV and AVI often do not play in browsers.`, 'err');
+  }
+}
+
+for (const type of ['dragenter', 'dragover']) {
+  UI.stage.addEventListener(type, ev => {
+    if (!state.room || !ev.dataTransfer?.types?.includes('Files')) return;
+    ev.preventDefault();
+    UI.stage.classList.add('dragover');
+  });
+}
+for (const type of ['dragleave', 'drop']) {
+  UI.stage.addEventListener(type, ev => {
+    if (type === 'drop') {
+      ev.preventDefault();
+      const file = ev.dataTransfer?.files?.[0];
+      if (file && state.room) handleFile(file);
+    }
+    UI.stage.classList.remove('dragover');
+  });
+}
+window.addEventListener('dragover', ev => ev.preventDefault());
+window.addEventListener('drop', ev => ev.preventDefault());
+
+/* ── player controls ──────────────────────────────────────── */
+
+function renderClock() {
+  const room = state.room;
+  const c = room ? room.clock() : { playing: false, time: 0, dur: 0 };
+  UI.btnPlay.dataset.playing = String(!!c.playing);
+  UI.btnPlay.setAttribute('aria-label', c.playing ? 'Pause' : 'Play');
+  const allowed = !room || room.isHost || room.canControl;
+  const canSeek = !!room && allowed && c.dur > 0 && !UI.stage.classList.contains('no-media');
+  UI.seek.disabled = !canSeek;
+  UI.btnPlay.disabled = !allowed;
+  UI.btnPlay.title = allowed ? 'Play (space)' : 'The host controls playback';
+  if (!state.scrubbing) {
+    const frac = c.dur > 0 ? clamp(c.time / c.dur, 0, 1) : 0;
+    UI.seek.value = String(Math.round(frac * 1000));
+    UI.seek.style.setProperty('--fill', `${frac * 100}%`);
+    UI.statTime.textContent = fmtTime(c.time);
+  }
+  UI.statDur.textContent = fmtTime(c.dur);
+}
+setInterval(renderClock, 250);
+for (const ev of ['play', 'pause', 'seeked', 'loadedmetadata', 'durationchange']) {
+  UI.video.addEventListener(ev, renderClock);
+}
+
+UI.btnPlay.addEventListener('click', togglePlay);
+
+function togglePlay() {
+  const room = state.room;
+  if (!room || UI.stage.classList.contains('no-media')) return;
+  room.command(room.clock().playing ? 'pause' : 'play');
+}
+
+function seekBy(delta) {
+  const room = state.room;
+  if (!room || UI.stage.classList.contains('no-media')) return;
+  const c = room.clock();
+  if (!c.dur) return;
+  room.command('seek', clamp(c.time + delta, 0, c.dur));
+}
+
+UI.seek.addEventListener('pointerdown', () => { state.scrubbing = true; });
+UI.seek.addEventListener('input', () => {
+  const dur = state.room?.clock().dur || 0;
+  const frac = Number(UI.seek.value) / 1000;
+  UI.seek.style.setProperty('--fill', `${frac * 100}%`);
+  UI.statTime.textContent = fmtTime(frac * dur);
+});
+UI.seek.addEventListener('change', () => {
+  const room = state.room;
+  state.scrubbing = false;
+  if (!room) return;
+  const dur = room.clock().dur;
+  room.command('seek', (Number(UI.seek.value) / 1000) * dur);
+});
+UI.seek.addEventListener('pointerup', () => { state.scrubbing = false; });
+
+UI.vol.addEventListener('input', () => {
+  UI.video.volume = Number(UI.vol.value) / 100;
+  UI.vol.style.setProperty('--fill', `${UI.vol.value}%`);
+  if (UI.video.volume > 0 && UI.video.muted) setMuted(false);
+});
+UI.vol.style.setProperty('--fill', '100%');
+UI.btnMute.addEventListener('click', () => setMuted(UI.btnMute.dataset.muted !== 'true'));
+
+function setMuted(on) {
+  UI.btnMute.dataset.muted = String(on);
+  UI.video.muted = on;
+}
+
+/* click toggles play, double-click toggles fullscreen */
+let clickTimer = null;
+UI.video.addEventListener('click', () => {
+  clearTimeout(clickTimer);
+  clickTimer = setTimeout(togglePlay, 220);
+});
+UI.video.addEventListener('dblclick', () => { clearTimeout(clickTimer); toggleFullscreen(); });
+
+document.addEventListener('keydown', ev => {
+  if (!state.room || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const t = ev.target;
+  if (t && (t.tagName === 'INPUT' && t.type === 'text' || t.tagName === 'TEXTAREA')) return;
+  if (t && t.tagName === 'BUTTON' && ev.key === ' ') return;
+  switch (ev.key) {
+    case ' ': case 'k': ev.preventDefault(); togglePlay(); break;
+    case 'ArrowLeft': ev.preventDefault(); seekBy(-5); break;
+    case 'ArrowRight': ev.preventDefault(); seekBy(5); break;
+    case 'j': seekBy(-10); break;
+    case 'l': seekBy(10); break;
+    case 'f': toggleFullscreen(); break;
+    case 'm': if (state.role === 'guest') setMuted(UI.btnMute.dataset.muted !== 'true'); break;
+  }
+});
+
+/* hide the controls while playing and the pointer is still */
+let idleTimer = null;
+function wakeControls() {
+  UI.stage.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (UI.btnPlay.dataset.playing === 'true' && !state.scrubbing) UI.stage.classList.add('idle');
+  }, 3000);
+}
+for (const ev of ['pointermove', 'pointerdown', 'keydown']) UI.stage.addEventListener(ev, wakeControls);
+UI.video.addEventListener('pause', wakeControls);
+
+/* ── fullscreen + fading overlay chat ─────────────────────── */
+
+const CHAT_IDLE_MS = 4500;
+let chatTimer = null;
+
+const isFullscreen = () => document.fullscreenElement === UI.roomShell;
+
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+    if (!UI.roomShell.requestFullscreen) { toast('fullscreen is not supported in this browser', 'warn'); return; }
+    await UI.roomShell.requestFullscreen({ navigationUI: 'hide' });
+  } catch { toast('could not enter fullscreen', 'err'); }
+}
+function exitFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+
+const isChatHidden = () => UI.roomShell.classList.contains('chat-hidden');
+
+function setChatHidden(hidden, { schedule = true } = {}) {
+  UI.roomShell.classList.toggle('chat-hidden', hidden);
+  UI.btnChatToggle.setAttribute('aria-label', hidden ? 'Show chat' : 'Hide chat');
+  UI.btnChatToggle.title = hidden ? 'Show chat' : 'Hide chat';
+  if (hidden) {
+    clearChatTimer();
+    if (document.activeElement === UI.chatText) UI.chatText.blur();
+    return;
+  }
+  clearUnread();
+  if (schedule) scheduleChatHide();
+}
+function scheduleChatHide() {
+  clearChatTimer();
+  if (!isFullscreen() || isChatHidden()) return;
+  chatTimer = setTimeout(() => { if (isFullscreen() && !isChatHidden()) setChatHidden(true); }, CHAT_IDLE_MS);
+}
+function clearChatTimer() { if (chatTimer) clearTimeout(chatTimer); chatTimer = null; }
+function clearUnread() {
+  UI.chatUnread.hidden = true;
+  UI.chatBubble.classList.remove('has-unread');
+}
+function noteIncomingMessage() {
+  if (!isFullscreen()) return;
+  if (!isChatHidden()) { scheduleChatHide(); return; }
+  UI.chatUnread.hidden = false;
+  UI.chatBubble.classList.remove('has-unread');
+  void UI.chatBubble.offsetWidth;
+  UI.chatBubble.classList.add('has-unread');
+}
+
+UI.btnFullscreen.addEventListener('click', toggleFullscreen);
+UI.chatBubble.addEventListener('click', () => { setChatHidden(false); if (isFullscreen()) UI.chatText.focus(); });
+UI.btnChatToggle.addEventListener('click', () => setChatHidden(!isChatHidden()));
+UI.chatText.addEventListener('focus', () => {
+  setChatHidden(false, { schedule: false });
+  scheduleChatHide();
+  if (window.innerWidth <= 860) setTimeout(() => UI.chatText.scrollIntoView({ block: 'nearest' }), 120);
+});
+UI.chatText.addEventListener('input', scheduleChatHide);
+UI.chatText.addEventListener('keydown', scheduleChatHide);
+UI.chatText.addEventListener('blur', () => { if (isFullscreen()) scheduleChatHide(); });
+UI.roomShell.addEventListener('pointermove', () => { if (isFullscreen() && !isChatHidden()) scheduleChatHide(); });
+UI.roomShell.addEventListener('pointerdown', () => { if (isFullscreen() && !isChatHidden()) scheduleChatHide(); });
+
+document.addEventListener('fullscreenchange', () => {
+  const fs = isFullscreen();
+  UI.btnFullscreen.setAttribute('aria-pressed', String(fs));
+  UI.btnFullscreen.title = fs ? 'Exit fullscreen (f)' : 'Fullscreen (f)';
+  UI.btnFullscreen.setAttribute('aria-label', fs ? 'Exit fullscreen' : 'Fullscreen');
+  setChatHidden(false, { schedule: false });
+  if (fs) scheduleChatHide(); else clearChatTimer();
+});
+
+/* ── chat ─────────────────────────────────────────────────── */
+
+function sendChat() {
+  const text = UI.chatText.value.trim();
+  if (!text || !state.room) return;
+  if (!state.room.chat(text)) return;
+  UI.chatText.value = '';
+  UI.chatText.focus();
+  scheduleChatHide();
+}
+UI.btnSend.addEventListener('click', sendChat);
+UI.chatText.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); sendChat(); }
+});
+
+/* ── invite: copy, share ──────────────────────────────────── */
+
+UI.inviteOut.addEventListener('focus', () => UI.inviteOut.select());
+UI.inviteOut.addEventListener('click', () => UI.inviteOut.select());
+
+UI.btnCopy.addEventListener('click', async () => {
+  const url = UI.inviteOut.value.trim();
+  if (!url) return;
+  if (await copyText(url)) flashChip(UI.btnCopy); else toast('copy failed, select the link and copy it', 'err');
+});
+
+UI.btnCopyEmpty.addEventListener('click', async () => {
+  const url = UI.inviteOut.value.trim();
+  if (!url) return;
+  if (await copyText(url)) flashChip(UI.btnCopyEmpty, 'copied!'); else toast('copy failed, see the link below', 'err');
+});
+
+if (navigator.share) UI.btnShare.classList.remove('hidden');
+UI.btnShare.addEventListener('click', async () => {
+  const url = UI.inviteOut.value.trim();
+  if (!url) return;
+  try {
+    await navigator.share({ title: 'w2g, watch together', text: 'Watch together with me', url });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    if (await copyText(url)) toast('invite copied');
+  }
+});
+
+/* ── people ───────────────────────────────────────────────── */
+
+function modeTag(p, haveVideo) {
+  if (p.status !== 'connected') return ['connecting…', 'warn'];
+  if (p.transfer) {
+    const pct = p.transfer.total ? Math.floor((p.transfer.done / p.transfer.total) * 100) : 0;
+    return [`downloading ${pct}%`, 'warn'];
+  }
+  if (p.mode === 'local') return ['own copy', 'good'];
+  if (p.mode === 'file') return ['downloaded', 'good'];
+  if (p.mode === 'stream') return ['live stream', 'good'];
+  return haveVideo ? ['choosing how to watch…', ''] : ['', ''];
+}
+
+function renderPeers(list) {
+  if (!list.length) {
+    UI.peerList.replaceChildren(h('p', 'hint', 'Nobody has joined yet. Send them the link above.'));
+    return;
+  }
+  const haveVideo = !!state.room?.meta;
+  const rows = list.map(p => {
+    const row = h('div', 'person');
+    row.dataset.status = p.status;
+    const tags = h('span', 'person-tags');
+    const [label, kind] = modeTag(p, haveVideo);
+    if (label) tags.append(h('span', `tag ${kind}`, label));
+    if (p.status === 'connected' && p.path) {
+      tags.append(h('span', `tag ${p.path === 'direct' ? '' : 'warn'}`, `${p.path}${p.rtt != null ? ` · ${p.rtt} ms` : ''}`));
+    }
+    const kick = h('button', 'x', '✕');
+    kick.type = 'button';
+    kick.title = `Remove ${p.name}`;
+    kick.setAttribute('aria-label', `Remove ${p.name}`);
+    kick.addEventListener('click', () => state.room?.kick(p.pid));
+    row.append(h('i', 'dot'), h('span', 'person-name', p.name), tags, kick);
+    return row;
+  });
+  UI.peerList.replaceChildren(...rows);
+}
+
+function renderMembers(list) {
+  if (!list?.length) return;
+  const rows = list.map(m => {
+    const row = h('div', 'person');
+    row.dataset.status = 'connected';
+    const tags = h('span', 'person-tags');
+    if (m.host) tags.append(h('span', 'tag good', 'host'));
+    if (!m.host && m.name === state.name) tags.append(h('span', 'tag', 'you'));
+    row.append(h('i', 'dot'), h('span', 'person-name', m.name), tags);
+    return row;
+  });
+  UI.memberList.replaceChildren(...rows);
+}
+
+/* ── manual codes (host) ──────────────────────────────────── */
+
+function resetManualHost() {
+  UI.codeWrap.classList.add('hidden');
+  UI.codeReplyWrap.classList.add('hidden');
+  UI.codeOut.value = '';
+  state.manualPid = '';
+}
+
+function resolveManual(list) {
+  if (!state.manualPid) return;
+  const p = list.find(x => x.pid === state.manualPid);
+  if (!p || p.status === 'connected') resetManualHost();
+}
+
+UI.btnMakeCode.addEventListener('click', async () => {
+  const room = state.room;
+  if (!room?.isHost) return;
+  UI.btnMakeCode.disabled = true;
+  UI.btnMakeCode.textContent = 'Building…';
+  try {
+    const { pid, code } = await room.manualOffer();
+    state.manualPid = pid;
+    UI.codeOut.value = code;
+    UI.codeWrap.classList.remove('hidden');
+    UI.codeReplyWrap.classList.remove('hidden');
+  } catch (err) {
+    toast(err.message || 'could not build a code', 'err');
+  } finally {
+    UI.btnMakeCode.disabled = false;
+    UI.btnMakeCode.textContent = 'Make an invite code';
+  }
+});
+
+UI.btnCopyCode.addEventListener('click', async () => {
+  if (await copyText(UI.codeOut.value)) flashChip(UI.btnCopyCode);
+});
+UI.btnCopyReply.addEventListener('click', async () => {
+  if (await copyText(UI.replyOut.value)) flashChip(UI.btnCopyReply);
+});
+UI.btnPasteReply.addEventListener('click', async () => {
+  try {
+    UI.codeReply.value = (await navigator.clipboard.readText()).trim();
+    if (UI.codeReply.value.length > 20) UI.btnAcceptReply.click();
+  } catch { toast('paste failed, press Ctrl+V in the box', 'err'); }
+});
+for (const field of [UI.codeOut, UI.replyOut]) {
+  field.addEventListener('focus', () => field.select());
+  field.addEventListener('click', () => field.select());
+}
+UI.btnAcceptReply.addEventListener('click', async () => {
+  const room = state.room;
+  if (!room?.isHost) return;
+  const code = UI.codeReply.value.trim();
+  if (!code) { toast('paste their reply code first', 'warn'); return; }
+  UI.btnAcceptReply.disabled = true;
+  try {
+    await room.manualAccept(state.manualPid, code);
+    UI.codeReply.value = '';
+  } catch (err) {
+    toast(err.message || 'that code did not work', 'err');
+  } finally {
+    UI.btnAcceptReply.disabled = false;
+  }
+});
+
+UI.chkControl.addEventListener('change', () => state.room?.setGuestControl(UI.chkControl.checked));
+
+/* ── guest: retry ─────────────────────────────────────────── */
+
+UI.btnRetry.addEventListener('click', () => {
+  const room = state.room;
+  if (!room || room.isHost) return;
+  startGuest(room.roomId, room.pid, room.relayBase);
+});
+
+/* ── keep the screen awake ────────────────────────────────── */
 
 async function grabWakeLock() {
   if (!('wakeLock' in navigator) || state.watchLock) return;
   try {
     state.watchLock = await navigator.wakeLock.request('screen');
     state.watchLock.addEventListener('release', () => { state.watchLock = null; });
-  } catch { /* not allowed; user can keep the tab focused */ }
+  } catch { /* not allowed; keep the tab focused */ }
 }
-
+function releaseWakeLock() {
+  try { state.watchLock?.release(); } catch { /* already released */ }
+  state.watchLock = null;
+}
 document.addEventListener('visibilitychange', () => {
-  if (state.role === 'host' && state.connected && document.visibilityState === 'visible') {
-    grabWakeLock();
-  }
+  if (state.room?.status.state === 'connected' && document.visibilityState === 'visible') grabWakeLock();
 });
 
-/* ── startup: invite links and room restore ───────────────── */
+/* ── startup: invite links and session restore ────────────── */
 
 function inviteFromHash() {
-  const match = location.hash.match(/^#i\.([A-Za-z0-9_.-]+)$/);
-  if (!match) return '';
-  history.replaceState(null, '', location.pathname + location.search);
-  return match[1];
+  const raw = location.hash;
+  if (!raw) return null;
+  const parsed = parseInvite(raw.startsWith('#i.') || raw.startsWith('#r.') ? location.href : '');
+  if (parsed) history.replaceState(null, '', location.pathname + location.search);
+  return parsed;
 }
 
-function useInvite(code) {
-  clearRoom();
-  state.pendingInvite = code;
-  UI.lede.textContent = 'you have been invited to watch together.';
+function useInvite(parsed) {
+  clearSession();
+  state.pendingInvite = parsed;
+  UI.lede.textContent = parsed.kind === 'code'
+    ? 'you were sent an invite code. join to get your reply code.'
+    : 'you have been invited to watch together.';
   UI.btnHost.classList.add('hidden');
-  UI.btnJoin.textContent = 'join session';
-  if (state.name) beginGuest(code);
+  UI.btnJoin.textContent = 'Join session';
+  if (state.name) startFromInvite(parsed);
 }
 
 const invited = inviteFromHash();
 if (invited) {
   useInvite(invited);
 } else {
-  const room = savedRoom();
-  const name = room?.name || state.name;
-  if (room && name) {
+  const s = loadSession();
+  const name = s?.name || state.name;
+  if (s && name) {
     UI.nameInput.value = name;
     state.name = name;
-    if (room.role === 'host') {
-      beginHost(true);
-      toast('room restored — choose a video to start streaming', 'warn');
+    if (s.role === 'host') {
+      startHost(s.roomId);
+      toast('Room restored with the same link. Pick your video again.', 'warn');
     } else {
-      beginGuest('', true);
-      toast('room restored — reconnect to watch', 'warn');
+      startGuest(s.roomId, s.pid);
+      toast('Rejoining the room…', 'warn');
     }
-  } else if (room) {
-    clearRoom();
+  } else if (s) {
+    clearSession();
   }
 }
 
 window.addEventListener('hashchange', () => {
-  const code = inviteFromHash();
-  if (code && UI.room.classList.contains('hidden')) useInvite(code);
+  const parsed = inviteFromHash();
+  if (parsed && !state.room) useInvite(parsed);
 });
 
 /* debug handle, handy from the console */
-window.__w2g = { state, player, chat };
+window.__w2g = { state, player, chat, get room() { return state.room; } };

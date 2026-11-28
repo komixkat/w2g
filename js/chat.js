@@ -7,8 +7,16 @@ export class Chat {
     this.send = send;
   }
 
-  add({ name, text, ts = Date.now(), self = false }) {
+  add({ name, text, ts = Date.now(), self = false, system = false }) {
     const row = document.createElement('div');
+    if (system) {
+      row.className = 'msg msg-system';
+      row.textContent = text;
+      const pinnedSys = this._pinned();
+      this.list.append(row);
+      if (pinnedSys) this.list.scrollTop = this.list.scrollHeight;
+      return;
+    }
     row.className = 'msg' + (self ? ' msg-self' : '');
 
     const head = document.createElement('div');
