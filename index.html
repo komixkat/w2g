@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>w2g — watch together</title>
-<meta name="description" content="Watch a video together with friends, peer-to-peer. One link, no sign-up.">
+<meta name="description" content="Watch together, peer-to-peer. One link, no sign-up.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0a0a0d">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230a0a0d'/%3E%3Ctext x='8' y='12' font-family='sans-serif' font-size='11' font-weight='bold' fill='%232ee66b' text-anchor='middle'%3Ew%3C/text%3E%3C/svg%3E">
@@ -23,20 +23,20 @@
   <section class="view center" id="viewLanding">
     <div class="landing">
       <h1 class="display">w2g</h1>
-      <p class="lede" id="lede">watch a video together, peer-to-peer. one link, no sign-up.</p>
+      <p class="lede" id="lede">watch together, peer-to-peer.</p>
       <div class="field">
         <label class="lbl" for="nameInput">Your name</label>
         <input type="text" id="nameInput" placeholder="name" maxlength="24" autocomplete="nickname" autocapitalize="words">
       </div>
       <div class="field hidden" id="joinField">
         <label class="lbl" for="joinInput">Invite link</label>
-        <input type="text" id="joinInput" placeholder="paste the invite link (or a manual code)" spellcheck="false" autocapitalize="none" autocorrect="off" autocomplete="off">
+        <input type="text" id="joinInput" placeholder="invite link or code" spellcheck="false" autocapitalize="none" autocorrect="off" autocomplete="off">
       </div>
       <div class="landing-actions">
         <button class="btn btn-green" id="btnHost">Start a room</button>
         <button class="btn" id="btnJoin">Join a room</button>
       </div>
-      <p class="hint" id="landingHint">Your video never goes through a server. It plays on your computer and goes straight to your friends.</p>
+      <p class="hint" id="landingHint">No uploads. No sign-up.</p>
     </div>
   </section>
 
@@ -48,7 +48,7 @@
           <video id="video" playsinline preload="metadata"></video>
 
           <div class="stage-empty" id="stageEmpty">
-            <p id="stageEmptyText">Pick a video from your computer. Everyone you invite watches in sync.</p>
+            <p id="stageEmptyText">Pick a video to share.</p>
             <label class="btn btn-green" for="fileInput">Choose a video</label>
             <button type="button" class="btn" id="btnCopyEmpty">Copy invite link</button>
             <p class="hint">or drop a file here</p>
@@ -58,7 +58,7 @@
 
           <div class="stage-flag hidden" id="stageBadge"></div>
 
-          <button type="button" class="stage-tap hidden" id="stageTap">Tap to start playback</button>
+          <button type="button" class="stage-tap hidden" id="stageTap">Tap to play</button>
 
           <div class="controls" id="controls">
             <button type="button" class="icon-btn" id="btnPlay" aria-label="Play" title="Play (space)">
@@ -85,7 +85,7 @@
             <div class="transport-right">
               <span class="stat" id="syncNote"></span>
               <button type="button" class="chip hidden" id="changeFile">Change video</button>
-              <button type="button" class="chip hidden" id="btnSource">Change how I watch</button>
+              <button type="button" class="chip hidden" id="btnSource">Change source</button>
             </div>
           </div>
         </div>
@@ -109,9 +109,10 @@
               <div class="share-row">
                 <a class="chip" id="btnWhatsapp" target="_blank" rel="noopener">WhatsApp</a>
                 <a class="chip" id="btnTelegram" target="_blank" rel="noopener">Telegram</a>
+                <a class="chip" id="btnDiscord" href="https://discord.com/channels/@me" target="_blank" rel="noopener">Discord</a>
                 <button type="button" class="chip hidden" id="btnShare">Share…</button>
               </div>
-              <p class="hint">One link for everyone, up to 6 people. It keeps working if someone drops or you refresh, until you leave the room.</p>
+              <p class="hint">One link, up to 6 people. Survives refreshes.</p>
             </div>
 
             <div class="field">
@@ -122,9 +123,9 @@
             <label class="check"><input type="checkbox" id="chkControl" checked> Let everyone play, pause and seek</label>
 
             <details class="sub" id="manualHost">
-              <summary>Invite link not working? Connect with codes</summary>
+              <summary>Use codes instead</summary>
               <div class="sub-body">
-                <p class="hint">Works without any invite service. One code at a time: send them your code, they send one back.</p>
+                <p class="hint">Send one code each way. No relay needed.</p>
                 <div class="btn-row"><button class="btn" id="btnMakeCode">Make an invite code</button></div>
                 <div class="field hidden" id="codeWrap">
                   <label class="lbl" for="codeOut">1. Send this code</label>
@@ -159,12 +160,11 @@
               <div class="people" id="memberList"><p class="hint">Connecting…</p></div>
             </div>
             <div class="field hidden" id="manualReplyWrap">
-              <label class="lbl" for="replyOut">Send this reply code back to the host</label>
+              <label class="lbl" for="replyOut">Your reply code</label>
               <div class="code-row">
                 <textarea id="replyOut" readonly spellcheck="false"></textarea>
                 <div class="code-actions"><button type="button" class="chip" id="btnCopyReply">Copy</button></div>
               </div>
-              <p class="hint">You connect as soon as the host pastes it.</p>
             </div>
             <div class="error hidden" id="connectError" role="alert"></div>
             <div class="btn-row"><button class="btn" id="btnRetry">Try again</button></div>

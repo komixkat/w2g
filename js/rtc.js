@@ -273,6 +273,14 @@ export class Link {
     await this._capBitrate();
   }
 
+  /** Tracks currently feeding the senders (null when not attached yet). */
+  senderTracks() {
+    return {
+      video: this._tx.video?.sender?.track || null,
+      audio: this._tx.audio?.sender?.track || null,
+    };
+  }
+
   async removeStream() {
     for (const kind of ['video', 'audio']) {
       const tx = this._tx[kind];

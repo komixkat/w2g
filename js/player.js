@@ -37,6 +37,14 @@ export class LocalPlayer {
       typeof this.video.mozCaptureStream === 'function';
   }
 
+  /** Best-effort check that the browser actually decoded an audio track. */
+  get decodedAudio() {
+    const v = this.video;
+    if (typeof v.webkitAudioDecodedByteCount === 'number') return v.webkitAudioDecodedByteCount;
+    if (typeof v.mozHasAudio === 'boolean') return v.mozHasAudio ? 1 : 0;
+    return null;
+  }
+
   /** Point the element at a File and wait until it is decodable. */
   async load(file) {
     this.release();

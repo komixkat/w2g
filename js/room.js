@@ -119,12 +119,21 @@ export class Room extends Emitter {
     for (const ev of ['play', 'pause', 'seeked', 'ended']) {
       v.addEventListener(ev, () => this._broadcastState());
     }
+    this._timers.push(setInterval(() => this._checkAudio(), 1500));
     this._hb = setInterval(() => this._broadcastState(), 2000);
     this._timers.push(setInterval(() => this._pollPaths(), 8000));
   }
 
   _onRelay(msg) {
-    if (this.closed || !msg || msg.from === this.pid) return;
+    if (!msg || msg.from === this.pid) return;
+    if (this.closed) {
+      // A guest may still be joining when the host leaves. Answer their
+      // repeated "join" messages so they do not retry in a dead room.
+      if (this.isHost && msg.t === 'join') {
+        this.relay?.send({ t: 'closed', from: HOST, to: msg.from }).catch(() => {});
+      }
+      return;
+    }
     if (msg.to && msg.to !== this.pid) return;
     if (this.isHost) this._hostRelay(msg);
     else this._guestRelay(msg);
@@ -305,11 +314,11 @@ export class Room extends Emitter {
     });
     peer.transfer = { cancel: job.cancel, done: 0, total: file.size };
     job.done
-      .then(() => { peer.transfer = null; this._emitPeers(); this._system(`${peer.name} finished downloading the video`); })
+      .then(() => { peer.transfer = null; this._emitPeers(); this._system(`${peer.name} finished downloading`); })
       .catch(err => {
         peer.transfer = null;
         this._emitPeers();
-        if (err.message !== 'cancelled' && !this.closed) this._system(`Sending to ${peer.name} stopped: ${err.message}`);
+        if (err.message !== 'cancelled' && !this.closed) this._system(`Send to ${peer.name} failed: ${err.message}`);
       });
   }
 
@@ -319,6 +328,36 @@ export class Room extends Emitter {
     peer.transfer = null;
   }
 
+  /** Capture tracks appear only after playback starts, and some MKV audio
+      codecs (AC3/DTS/FLAC) are not decoded by browsers at all. */
+  _checkAudio() {
+    if (!this.isHost || !this.file || !this.player.canCapture || this.closed) return;
+    let stream;
+    try { stream = this.player.capture(); } catch { return; }
+
+    // A guest may pick "live stream" before the host presses play. The first
+    // capture has no tracks yet, so attach them as soon as they appear.
+    for (const peer of this.peers.values()) {
+      if (peer.mode !== 'stream' || peer.status !== 'connected') continue;
+      const attached = peer.link.senderTracks();
+      const wantVideo = stream.getVideoTracks()[0] || null;
+      const wantAudio = stream.getAudioTracks()[0] || null;
+      if (attached.video === wantVideo && attached.audio === wantAudio) continue;
+      peer.link.setStream(stream).catch(err => this._notice(`${peer.name}: ${err.message}`, 'err'));
+    }
+
+    if (this.player.video.paused || this.player.video.currentTime < 0.2) return;
+    const decoded = this.player.decodedAudio;
+    const has = stream.getAudioTracks().length > 0 || (decoded !== null && decoded > 0);
+    if (!this.meta || this.meta.hasAudio === has) return;
+    this.meta = { ...this.meta, hasAudio: has };
+    this._broadcast({ t: 'meta', meta: this.meta });
+    this.emit('meta', this.meta);
+    if (!has) {
+      this._notice('No audio from this file in this browser. Try MP4/WebM or MKV with AAC/Opus/MP3.', 'warn');
+    }
+  }
+
   /** Host picks (or changes) the video. */
   async setVideo(file) {
     const info = await this.player.load(file);
@@ -326,7 +365,7 @@ export class Room extends Emitter {
     this.file = file;
     this.meta = {
       name: info.name, size: info.size, dur: info.duration, fp,
-      mime: info.mime, canStream: this.player.canCapture,
+      mime: info.mime, canStream: this.player.canCapture, hasAudio: null,
     };
 
     for (const peer of this.peers.values()) {
@@ -347,7 +386,7 @@ export class Room extends Emitter {
   setGuestControl(on) {
     this.guestControl = !!on;
     this._broadcast({ t: 'perm', control: this.guestControl });
-    this._system(on ? 'Everyone can control playback' : 'Only the host controls playback');
+    this._system(on ? 'Everyone can control' : 'Host-only controls');
   }
 
   kick(pid) {
@@ -432,6 +471,12 @@ export class Room extends Emitter {
     } else if (msg.t === 'full') {
       this._loopId++;
       this._status('error', 'this room is full');
+    } else if (msg.t === 'closed' && msg.from === HOST) {
+      this.hostClosed = true;
+      this._loopId++;
+      try { this.link?.close(); } catch { /* already closed */ }
+      this.link = null;
+      this._status('error', 'the host ended the room');
     }
   }
 
@@ -641,13 +686,13 @@ export class Room extends Emitter {
     if (this.hostState) this.follower.apply(this.hostState, (this.rtt || 0) / 2000);
     this._emitSource();
     if (this.verified === false) {
-      this._notice('This does not look like the same file as the host’s. Sync may be off.', 'warn');
+      this._notice('Different file — sync may be off.', 'warn');
     }
   }
 
   watchStream() {
     if (!this.meta?.canStream) {
-      this._notice('The host’s browser cannot stream video.', 'warn');
+      this._notice('This browser can’t stream video.', 'warn');
       return;
     }
     this._abortReceive();
@@ -700,7 +745,7 @@ export class Room extends Emitter {
 
   command(a, time) {
     if (this.isHost) { this._applyCmd(a, time); return; }
-    if (!this.canControl) { this._notice('The host has turned off playback control.', 'warn'); return; }
+    if (!this.canControl) { this._notice('Host disabled playback control.', 'warn'); return; }
     this._send({ t: 'cmd', a, time });
   }
 
@@ -724,6 +769,7 @@ export class Room extends Emitter {
 
     if (this.isHost) {
       this._broadcast({ t: 'closed' });
+      this.relay?.send({ t: 'closed', from: HOST }).catch(() => {});
       const peers = [...this.peers.values()];
       setTimeout(() => peers.forEach(p => p.link.close()), 200);
     } else {
@@ -732,6 +778,7 @@ export class Room extends Emitter {
       setTimeout(() => link?.close(), 100);
       this.relay?.send({ t: 'bye', from: this.pid, to: HOST }).catch(() => {});
     }
-    setTimeout(() => this.relay?.close(), 400);
+    // Keep listening briefly so a guest still joining gets the close notice.
+    setTimeout(() => this.relay?.close(), this.isHost ? 10000 : 400);
   }
 }
