@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>w2g — watch together</title>
+<title>w2g</title>
 <meta name="description" content="Watch together, peer-to-peer. One link, no sign-up.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0a0a0d">
@@ -23,7 +23,6 @@
   <section class="view center" id="viewLanding">
     <div class="landing">
       <h1 class="display">w2g</h1>
-      <p class="lede" id="lede">watch together, peer-to-peer.</p>
       <div class="field">
         <label class="lbl" for="nameInput">Your name</label>
         <input type="text" id="nameInput" placeholder="name" maxlength="24" autocomplete="nickname" autocapitalize="words">
@@ -36,7 +35,6 @@
         <button class="btn btn-green" id="btnHost">Start a room</button>
         <button class="btn" id="btnJoin">Join a room</button>
       </div>
-      <p class="hint" id="landingHint">No uploads. No sign-up.</p>
     </div>
   </section>
 
@@ -48,10 +46,9 @@
           <video id="video" playsinline preload="metadata"></video>
 
           <div class="stage-empty" id="stageEmpty">
-            <p id="stageEmptyText">Pick a video to share.</p>
+            <p id="stageEmptyText">Pick a video</p>
             <label class="btn btn-green" for="fileInput">Choose a video</label>
             <button type="button" class="btn" id="btnCopyEmpty">Copy invite link</button>
-            <p class="hint">or drop a file here</p>
           </div>
 
           <div class="stage-empty hidden" id="stagePicker"></div>
@@ -114,20 +111,18 @@
                 <a class="chip" id="btnDiscord" href="https://discord.com/channels/@me" target="_blank" rel="noopener">Discord</a>
                 <button type="button" class="chip hidden" id="btnShare">Share…</button>
               </div>
-              <p class="hint">One link, up to 6 people. Survives refreshes.</p>
             </div>
 
             <div class="field">
               <span class="lbl">People</span>
-              <div class="people" id="peerList"><p class="hint">Nobody has joined yet.</p></div>
+              <div class="people" id="peerList"><p class="hint">Nobody yet</p></div>
             </div>
 
             <label class="check"><input type="checkbox" id="chkControl" checked> Let everyone play, pause and seek</label>
 
             <details class="sub" id="manualHost">
-              <summary>Use codes instead</summary>
+              <summary>Codes</summary>
               <div class="sub-body">
-                <p class="hint">Send one code each way. No relay needed.</p>
                 <div class="btn-row"><button class="btn" id="btnMakeCode">Make an invite code</button></div>
                 <div class="field hidden" id="codeWrap">
                   <label class="lbl" for="codeOut">1. Send this code</label>

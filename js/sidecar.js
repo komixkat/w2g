@@ -134,7 +134,7 @@ export class AudioSidecar {
     if (engage === -1) {
       this._set({
         status: 'unsupported', tracks: listing, selected: null, label: p.label,
-        message: `This file's ${p.label} audio can't be decoded in a browser${listing.length ? ' (another audio track is available)' : ''}.`,
+        message: `${p.label} can't be decoded here${listing.length ? ' (another track available)' : ''}.`,
       });
       if (!listing.length) this._stopWorker();
       return;

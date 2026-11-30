@@ -6,9 +6,9 @@ import { $, randomId, parseInvite, fmtTime, fmtBytes, clean, clamp } from './uti
 const UI = {
   statusPill: $('statusPill'), statusText: $('statusText'), btnHome: $('btnHome'),
 
-  landing: $('viewLanding'), room: $('viewRoom'), lede: $('lede'),
+  landing: $('viewLanding'), room: $('viewRoom'),
   nameInput: $('nameInput'), joinField: $('joinField'), joinInput: $('joinInput'),
-  btnHost: $('btnHost'), btnJoin: $('btnJoin'), landingHint: $('landingHint'),
+  btnHost: $('btnHost'), btnJoin: $('btnJoin'),
 
   stage: $('stage'), video: $('video'), fileInput: $('fileInput'),
   stageEmpty: $('stageEmpty'), stageEmptyText: $('stageEmptyText'), btnCopyEmpty: $('btnCopyEmpty'),
@@ -305,7 +305,6 @@ function leaveRoom({ keepLanding = false } = {}) {
   if (keepLanding) return;
   UI.room.classList.add('hidden');
   UI.landing.classList.remove('hidden');
-  UI.lede.textContent = 'watch together, peer-to-peer.';
   UI.btnHost.classList.remove('hidden');
   UI.btnJoin.textContent = 'Join a room';
   UI.joinField.classList.add('hidden');
@@ -347,13 +346,13 @@ function attach(room) {
       if (state.role === 'host') {
         UI.inviteOut.placeholder = 'invite service unreachable';
         UI.manualHost.open = true;
-        toast('Relay down. Use codes below.', 'warn');
+        toast('Relay down — use codes', 'warn');
       } else {
         toast(`Relay unreachable${why ? ` (${why})` : ''}.`, 'err');
         UI.btnRetry.classList.remove('hidden');
       }
     } else if (s === 'reconnecting') {
-      toast('Relay dropped, reconnecting…', 'warn');
+      toast('Relay dropped', 'warn');
     }
   }));
 
@@ -426,7 +425,7 @@ function renderAudio(st) {
   let note = '';
   let tip = '';
   if (status === 'loading') note = 'loading audio decoder…';
-  else if (status === 'active') { note = `${label} → stereo`; tip = 'The browser cannot play this audio format, so w2g decodes it on this device.'; }
+  else if (status === 'active') { note = `${label} → stereo`; tip = 'w2g decodes this audio here.'; }
   else if (status === 'unsupported') { note = `no audio (${label})`; tip = message; }
   else if (status === 'error') { note = 'audio unavailable'; tip = message; }
   UI.audioNote.textContent = note;
@@ -482,7 +481,7 @@ function renderStage() {
     UI.stagePicker.classList.add('hidden');
     UI.stage.classList.remove('picking');
     setNoMedia(!loaded);
-    UI.stageEmptyText.textContent = 'Pick a video to share.';
+    UI.stageEmptyText.textContent = 'Pick a video';
     badge('', '');
     return;
   }
@@ -508,12 +507,27 @@ function renderStage() {
   }
 }
 
+let badgeTimer = null;
+
 function badge(text, kind) {
+  clearTimeout(badgeTimer);
   UI.stageBadge.textContent = text;
   UI.stageBadge.classList.toggle('hidden', !text);
-  UI.stageBadge.classList.remove('good', 'warn');
+  UI.stageBadge.classList.remove('good', 'warn', 'idle');
   if (kind) UI.stageBadge.classList.add(kind);
+  if (text && kind === 'good') badgeTimer = setTimeout(() => UI.stageBadge.classList.add('idle'), 3000);
 }
+
+function wakeBadge() {
+  if (UI.stageBadge.classList.contains('hidden') || !UI.stageBadge.classList.contains('good')) return;
+  UI.stageBadge.classList.remove('idle');
+  clearTimeout(badgeTimer);
+  badgeTimer = setTimeout(() => UI.stageBadge.classList.add('idle'), 3000);
+}
+
+window.addEventListener('pointermove', wakeBadge, { passive: true });
+window.addEventListener('pointerdown', wakeBadge, { passive: true });
+window.addEventListener('keydown', wakeBadge);
 
 function pickFile() { UI.fileInput.click(); }
 
@@ -546,7 +560,7 @@ function buildPicker(room) {
   } else if (key.startsWith('wait:')) {
     box.append(note(status.text || 'connecting…'));
   } else if (key === 'nometa') {
-    box.append(note('Waiting for the host’s video…'));
+    box.append(note('Waiting for host'));
     const pre = h('button', 'chip', 'Open my copy');
     pre.addEventListener('click', pickFile);
     box.append(pre);
@@ -561,24 +575,24 @@ function buildPicker(room) {
     pickerRefs = { bar, sub, last: { t: 0, got: 0, rate: 0 } };
   } else if (key === 'stream') {
     box.append(note('Stream starting…'));
-    const other = h('button', 'chip', 'Choose another way');
+    const other = h('button', 'chip', 'Other ways');
     other.addEventListener('click', () => state.room?.cancelSource());
     box.append(other);
   } else {
     box.append(h('div', 'pick-head', h('div', 'pick-title', meta.name), h('div', 'pick-meta', `${fmtBytes(meta.size)} · ${fmtTime(meta.dur)}`)));
     const opts = h('div', 'pick-options');
 
-    const own = h('button', 'opt best', h('b', null, 'I have this file'), h('span', null, 'Your copy, in sync. Best quality.'));
+    const own = h('button', 'opt best', h('b', null, 'I have this file'));
     own.type = 'button';
     own.addEventListener('click', pickFile);
 
-    const dl = h('button', 'opt', h('b', null, 'Download it from the host'), h('span', null, `${fmtBytes(meta.size)} peer-to-peer, then play locally.`));
+    const dl = h('button', 'opt', h('b', null, 'Download it from the host'), h('span', null, fmtBytes(meta.size)));
     dl.type = 'button';
     dl.addEventListener('click', () => state.room?.requestFile());
 
     const live = h('button', 'opt', h('b', null, 'Watch the live stream'), h('span', null, !meta.canStream
-      ? 'Not supported by the host’s browser.'
-      : meta.hasAudio === false ? 'No audio could be captured from this file.' : 'No download; needs upload.'));
+      ? 'unsupported'
+      : meta.hasAudio === false ? 'no audio' : null));
     live.type = 'button';
     live.disabled = !meta.canStream;
     live.addEventListener('click', () => state.room?.watchStream());
@@ -768,9 +782,9 @@ const isFullscreen = () => document.fullscreenElement === UI.roomShell;
 async function toggleFullscreen() {
   try {
     if (document.fullscreenElement) { await document.exitFullscreen(); return; }
-    if (!UI.roomShell.requestFullscreen) { toast('fullscreen is not supported in this browser', 'warn'); return; }
+    if (!UI.roomShell.requestFullscreen) { toast('fullscreen unavailable', 'warn'); return; }
     await UI.roomShell.requestFullscreen({ navigationUI: 'hide' });
-  } catch { toast('could not enter fullscreen', 'err'); }
+  } catch { toast('fullscreen failed', 'err'); }
 }
 function exitFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -855,13 +869,13 @@ UI.inviteOut.addEventListener('click', () => UI.inviteOut.select());
 UI.btnCopy.addEventListener('click', async () => {
   const url = UI.inviteOut.value.trim();
   if (!url) return;
-  if (await copyText(url)) flashChip(UI.btnCopy); else toast('copy failed, select the link and copy it', 'err');
+  if (await copyText(url)) flashChip(UI.btnCopy); else toast('copy failed', 'err');
 });
 
 UI.btnCopyEmpty.addEventListener('click', async () => {
   const url = UI.inviteOut.value.trim();
   if (!url) return;
-  if (await copyText(url)) flashChip(UI.btnCopyEmpty, 'copied!'); else toast('copy failed, see the link below', 'err');
+  if (await copyText(url)) flashChip(UI.btnCopyEmpty, 'copied!'); else toast('copy failed', 'err');
 });
 
 if (navigator.share) UI.btnShare.classList.remove('hidden');
@@ -898,7 +912,7 @@ function modeTag(p, haveVideo) {
 
 function renderPeers(list) {
   if (!list.length) {
-    UI.peerList.replaceChildren(h('p', 'hint', 'Nobody has joined yet. Send them the link above.'));
+    UI.peerList.replaceChildren(h('p', 'hint', 'Nobody yet'));
     return;
   }
   const haveVideo = !!state.room?.meta;
@@ -980,7 +994,7 @@ UI.btnPasteReply.addEventListener('click', async () => {
   try {
     UI.codeReply.value = (await navigator.clipboard.readText()).trim();
     if (UI.codeReply.value.length > 20) UI.btnAcceptReply.click();
-  } catch { toast('paste failed, press Ctrl+V in the box', 'err'); }
+  } catch { toast('paste failed', 'err'); }
 });
 for (const field of [UI.codeOut, UI.replyOut]) {
   field.addEventListener('focus', () => field.select());
@@ -990,7 +1004,7 @@ UI.btnAcceptReply.addEventListener('click', async () => {
   const room = state.room;
   if (!room?.isHost) return;
   const code = UI.codeReply.value.trim();
-  if (!code) { toast('paste their reply code first', 'warn'); return; }
+  if (!code) { toast('paste the reply code', 'warn'); return; }
   UI.btnAcceptReply.disabled = true;
   try {
     await room.manualAccept(state.manualPid, code);
@@ -1042,7 +1056,6 @@ function inviteFromHash() {
 function useInvite(parsed) {
   clearSession();
   state.pendingInvite = parsed;
-  UI.lede.textContent = parsed.kind === 'code' ? 'you have an invite code.' : 'you’re invited.';
   UI.btnHost.classList.add('hidden');
   UI.btnJoin.textContent = 'Join session';
   if (state.name) startFromInvite(parsed);
@@ -1059,7 +1072,7 @@ if (invited) {
     state.name = name;
     if (s.role === 'host') {
       startHost(s.roomId);
-      toast('Room restored. Pick your video again.', 'warn');
+      toast('Room restored. Pick a video.', 'warn');
     } else {
       startGuest(s.roomId, s.pid);
       toast('Rejoining the room…', 'warn');

@@ -368,7 +368,7 @@ export class Room extends Emitter {
     this._broadcast({ t: 'meta', meta: this.meta });
     this.emit('meta', this.meta);
     if (!has) {
-      this._notice('No audio from this file in this browser. Try MP4/WebM or MKV with AAC/Opus/MP3.', 'warn');
+      this._notice('No audio in this browser.', 'warn');
     }
   }
 
@@ -552,7 +552,7 @@ export class Room extends Emitter {
       this._status('error', 'disconnected, ask the host for a new code');
       return;
     }
-    if (wasConnected) this._notice('Connection lost, reconnecting…', 'warn');
+    if (wasConnected) this._notice('Reconnecting…', 'warn');
     this._status('connecting', 'reconnecting…');
     this._joinLoop();
   }

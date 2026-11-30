@@ -271,6 +271,11 @@ svg { display: block; }
   font-size: 0.76rem;
   font-weight: 600;
   pointer-events: none;
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+.stage-flag.idle {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 /* ── transport ────────────────────────────────────────────── */
