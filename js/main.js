@@ -77,6 +77,7 @@ function setStatus(stateName, text) {
   const label = { idle: 'ready', waiting: 'waiting', connecting: 'connecting', connected: 'connected', error: 'error' }[stateName] || stateName;
   UI.statusText.textContent = text && stateName === 'connected' ? text : label;
   UI.statusPill.dataset.state = stateName;
+  updateStatusPill();
 }
 
 function savedName() {
@@ -85,6 +86,32 @@ function savedName() {
 function persistName(name) {
   try { localStorage.setItem('w2g:name', name); } catch { /* storage blocked */ }
 }
+
+const THEME_KEY = 'w2g:theme';
+const themeMeta = document.querySelector('meta[name="theme-color"]');
+
+function currentTheme() {
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+}
+function updateStatusPill() {
+  const label = UI.statusText.textContent || 'ready';
+  const action = currentTheme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+  UI.statusPill.title = `${label[0].toUpperCase() + label.slice(1)} — ${action}`;
+  UI.statusPill.setAttribute('aria-label', `${label}. ${action}`);
+}
+function applyTheme(theme, { persist = true } = {}) {
+  document.documentElement.dataset.theme = theme;
+  themeMeta?.setAttribute('content', theme === 'light' ? '#f4f7f2' : '#0a0a0d');
+  if (persist) {
+    try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage blocked */ }
+  }
+  updateStatusPill();
+}
+
+UI.statusPill.addEventListener('click', () => {
+  applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
+});
+applyTheme(currentTheme(), { persist: false });
 
 const SESSION_KEY = 'w2g:session';
 function saveSession(data) {
@@ -756,6 +783,7 @@ document.addEventListener('keydown', ev => {
     case 'j': seekBy(-10); break;
     case 'l': seekBy(10); break;
     case 'f': toggleFullscreen(); break;
+    case 'c': ev.preventDefault(); toggleChatPanel(); break;
     case 'm': if (state.role === 'guest') setMuted(UI.btnMute.dataset.muted !== 'true'); break;
   }
 });
@@ -803,6 +831,11 @@ function setChatHidden(hidden, { schedule = true } = {}) {
   }
   clearUnread();
   if (schedule) scheduleChatHide();
+}
+function toggleChatPanel() {
+  const open = isChatHidden();
+  setChatHidden(!open);
+  if (open) UI.chatText.focus();
 }
 function scheduleChatHide() {
   clearChatTimer();
@@ -930,7 +963,9 @@ function renderPeers(list) {
     kick.title = `Remove ${p.name}`;
     kick.setAttribute('aria-label', `Remove ${p.name}`);
     kick.addEventListener('click', () => state.room?.kick(p.pid));
-    row.append(h('i', 'dot'), h('span', 'person-name', p.name), tags, kick);
+    const name = h('span', 'person-name', p.name);
+    if (Number.isInteger(p.color)) name.style.color = `var(--irc-${p.color})`;
+    row.append(h('i', 'dot'), name, tags, kick);
     return row;
   });
   UI.peerList.replaceChildren(...rows);
@@ -944,7 +979,9 @@ function renderMembers(list) {
     const tags = h('span', 'person-tags');
     if (m.host) tags.append(h('span', 'tag good', 'host'));
     if (!m.host && m.name === state.name) tags.append(h('span', 'tag', 'you'));
-    row.append(h('i', 'dot'), h('span', 'person-name', m.name), tags);
+    const name = h('span', 'person-name', m.name);
+    if (Number.isInteger(m.color)) name.style.color = `var(--irc-${m.color})`;
+    row.append(h('i', 'dot'), name, tags);
     return row;
   });
   UI.memberList.replaceChildren(...rows);

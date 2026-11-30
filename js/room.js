@@ -10,7 +10,7 @@
    Anyone can press play/pause/seek: guests send a command to the host, the
    host applies it and broadcasts the new state to everybody. */
 
-import { Emitter, clean, clamp, randomId, sleep } from './util.js';
+import { Emitter, clean, clamp, randomId, sleep, colorIndex } from './util.js';
 import { Relay } from './relay.js';
 import { Link } from './rtc.js';
 import { fingerprint, Follower } from './player.js';
@@ -28,6 +28,7 @@ export class Room extends Emitter {
     this.roomId = roomId;
     this.name = name;
     this.pid = role === 'host' ? HOST : (pid || randomId(8));
+    this.color = this.colorFor(this.pid);
     this.player = player;
 
     this.relay = null;
@@ -69,6 +70,9 @@ export class Room extends Emitter {
   }
 
   get isHost() { return this.role === 'host'; }
+
+  /** Same room id + person id always maps to the same IRC colour slot. */
+  colorFor(pid) { return colorIndex(this.roomId, pid); }
 
   _status(state, text = '') {
     this.status = { state, text };
@@ -221,7 +225,7 @@ export class Room extends Emitter {
 
   _emitPeers() {
     this.emit('peers', [...this.peers.values()].map(p => ({
-      pid: p.pid, name: p.name, status: p.status, mode: p.mode,
+      pid: p.pid, name: p.name, color: this.colorFor(p.pid), status: p.status, mode: p.mode,
       path: p.path, rtt: p.rtt,
       transfer: p.transfer ? { done: p.transfer.done, total: p.transfer.total } : null,
     })));
@@ -232,7 +236,10 @@ export class Room extends Emitter {
   }
 
   _broadcastMembers() {
-    const list = [{ name: this.name, host: true }, ...this._connected().map(p => ({ name: p.name }))];
+    const list = [
+      { pid: this.pid, name: this.name, color: this.color, host: true },
+      ...this._connected().map(p => ({ pid: p.pid, name: p.name, color: this.colorFor(p.pid) })),
+    ];
     this.members = list;
     this._broadcast({ t: 'members', list });
     this.emit('members', list);
@@ -262,7 +269,7 @@ export class Room extends Emitter {
       case 'chat': {
         const text = clean(m.text, 2000);
         if (!text) return;
-        const msg = { name: peer.name, text, ts: Date.now() };
+        const msg = { name: peer.name, color: this.colorFor(peer.pid), text, ts: Date.now() };
         this.emit('chat', msg);
         this._broadcast({ t: 'chat', ...msg }, peer);
         break;
@@ -572,12 +579,22 @@ export class Room extends Emitter {
         break;
       case 'chat': {
         const text = clean(m.text, 2000);
-        if (text) this.emit('chat', { name: clean(m.name, 24) || 'someone', text, ts: Number(m.ts) || Date.now() });
+        if (text) this.emit('chat', {
+          name: clean(m.name, 24) || 'someone', color: m.color,
+          text, ts: Number(m.ts) || Date.now(),
+        });
         break;
       }
       case 'members':
         if (Array.isArray(m.list)) {
-          this.members = m.list.slice(0, 20).map(x => ({ name: clean(x?.name, 24), host: !!x?.host }));
+          this.members = m.list.slice(0, 20).map(x => {
+            const pid = String(x?.pid || '');
+            return {
+              pid, name: clean(x?.name, 24),
+              color: Number.isInteger(x?.color) ? x.color : colorIndex(this.roomId, pid),
+              host: !!x?.host,
+            };
+          });
           this.emit('members', this.members);
         }
         break;
@@ -747,7 +764,7 @@ export class Room extends Emitter {
   chat(text) {
     text = clean(text, 2000);
     if (!text) return false;
-    const msg = { name: this.name, text, ts: Date.now() };
+    const msg = { name: this.name, color: this.color, text, ts: Date.now() };
     if (this.isHost) {
       this._broadcast({ t: 'chat', ...msg });
     } else if (!this._send({ t: 'chat', ...msg })) {

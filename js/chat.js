@@ -1,5 +1,7 @@
 /* Chat panel: renders messages, keeps the scroll pinned near the bottom. */
 
+import { IRC_COLORS } from './util.js';
+
 export class Chat {
   constructor({ list, input, send }) {
     this.list = list;
@@ -7,7 +9,7 @@ export class Chat {
     this.send = send;
   }
 
-  add({ name, text, ts = Date.now(), self = false, system = false }) {
+  add({ name, text, ts = Date.now(), self = false, system = false, color }) {
     const row = document.createElement('div');
     if (system) {
       row.className = 'msg msg-system';
@@ -25,6 +27,8 @@ export class Chat {
     const who = document.createElement('span');
     who.className = 'msg-name';
     who.textContent = name;
+    const slot = Number(color);
+    if (Number.isInteger(slot) && slot >= 0 && slot < IRC_COLORS) who.style.color = `var(--irc-${slot})`;
 
     const when = document.createElement('span');
     when.className = 'msg-time';

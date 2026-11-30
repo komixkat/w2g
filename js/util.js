@@ -60,6 +60,21 @@ export function randomId(len = 12) {
   return out;
 }
 
+/* ── per-session IRC colours ──────────────────────────────── */
+
+export const IRC_COLORS = 10;
+
+/** Stable, random-looking colour slot for a person in one room session. */
+export function colorIndex(roomId, pid) {
+  const text = `w2g:${roomId || ''}:${pid || ''}`;
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % IRC_COLORS;
+}
+
 /* ── formatting ───────────────────────────────────────────── */
 
 export function fmtTime(seconds) {

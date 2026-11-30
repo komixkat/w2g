@@ -5,9 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>w2g</title>
 <meta name="description" content="Watch together, peer-to-peer. One link, no sign-up.">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0a0a0d">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230a0a0d'/%3E%3Ctext x='8' y='12' font-family='sans-serif' font-size='11' font-weight='bold' fill='%232ee66b' text-anchor='middle'%3Ew%3C/text%3E%3C/svg%3E">
+<script>
+try { document.documentElement.dataset.theme = localStorage.getItem('w2g:theme') === 'light' ? 'light' : 'dark'; }
+catch { document.documentElement.dataset.theme = 'dark'; }
+</script>
 <link rel="preload" as="font" type="font/otf" href="./fonts/Monocraft-Bold.otf" crossorigin>
 <link rel="stylesheet" href="./styles.css">
 </head>
@@ -15,7 +19,11 @@
 
 <header class="titlebar">
   <button class="logo" id="btnHome" type="button" aria-label="home">w2g</button>
-  <span class="pill" id="statusPill" data-state="idle" role="status" aria-live="polite"><i class="dot"></i><span id="statusText">ready</span></span>
+  <button type="button" class="pill" id="statusPill" data-state="idle" title="Ready — switch to light mode" aria-label="Ready. Switch to light mode">
+    <svg class="theme-glyph icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+    <svg class="theme-glyph icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    <span id="statusText" class="sr-only" aria-live="polite">ready</span>
+  </button>
 </header>
 
 <main>
