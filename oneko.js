@@ -118,18 +118,46 @@
     }
   
     nekoEl.id = "oneko";
-    nekoEl.ariaHidden = true;
+    nekoEl.ariaHidden = false;
+    nekoEl.setAttribute("role", "button");
+    nekoEl.setAttribute("aria-label", "Show keyboard shortcuts");
+    nekoEl.title = "keys";
+    nekoEl.tabIndex = 0;
     nekoEl.style.width = "32px";
     nekoEl.style.height = "32px";
     nekoEl.style.position = "fixed";
-    nekoEl.style.pointerEvents = "none";
+    nekoEl.style.pointerEvents = "auto";
+    nekoEl.style.cursor = "pointer";
     nekoEl.style.imageRendering = "pixelated";
     nekoEl.style.left = `${nekoPosX - 16}px`;
     nekoEl.style.top = `${nekoPosY - 16}px`;
-    nekoEl.style.zIndex = 2147483647;
+    nekoEl.style.zIndex = 5;
 
     nekoEl.style.backgroundImage = `url(${nekoFile})`;
-    
+
+    const showKeys = () => window.dispatchEvent(new CustomEvent("w2g:cat"));
+    nekoEl.addEventListener("click", ev => {
+      showKeys();
+      // The cat sits above the stage but below UI controls. Pass plain stage
+      // clicks through so clicking the cat never breaks video/fullscreen taps.
+      const { clientX: x, clientY: y } = ev;
+      nekoEl.style.pointerEvents = "none";
+      const under = document.elementFromPoint(x, y);
+      nekoEl.style.pointerEvents = "auto";
+      if (under && under !== nekoEl && under !== document.body) {
+        under.dispatchEvent(new MouseEvent("click", {
+          bubbles: true, cancelable: true, view: window, button: 0,
+          clientX: x, clientY: y,
+        }));
+      }
+    });
+    nekoEl.addEventListener("keydown", ev => {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      showKeys();
+    });
+
     document.body.appendChild(nekoEl);
 
     document.addEventListener("mousemove", function (event) {

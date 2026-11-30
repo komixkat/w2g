@@ -60,9 +60,10 @@ export function randomId(len = 12) {
   return out;
 }
 
-/* ── per-session IRC colours ──────────────────────────────── */
+/* ── per-session colours and cats ─────────────────────────── */
 
 export const IRC_COLORS = 10;
+export const CAT_COUNT = 7;
 
 /** Stable, random-looking colour slot for a person in one room session. */
 export function colorIndex(roomId, pid) {
@@ -73,6 +74,33 @@ export function colorIndex(roomId, pid) {
     hash = Math.imul(hash, 16777619);
   }
   return (hash >>> 0) % IRC_COLORS;
+}
+
+/** Stable, random-looking cat for a person in one room session. */
+export function catIndex(roomId, pid) {
+  const text = `w2g-cat:${roomId || ''}:${pid || ''}`;
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % CAT_COUNT;
+}
+
+const art = (...lines) => lines.join('\n');
+const CAT_ART = [
+  art('/\\_/\\', '( o.o )', ' > ^ <'),
+  art('(=^..^=)'),
+  art(' /\\_/\\', '( -.- )', '  U U'),
+  art('(=^o.o^=)'),
+  art(' /\\_/\\', '( o.o )', '  >~<'),
+  art('(=^-.-^=)'),
+  art(' /\\_/\\', '( >.< )', '  n n'),
+];
+
+export function catArt(slot) {
+  const i = Number(slot);
+  return CAT_ART[Number.isInteger(i) ? ((i % CAT_COUNT) + CAT_COUNT) % CAT_COUNT : 0];
 }
 
 /* ── formatting ───────────────────────────────────────────── */

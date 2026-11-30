@@ -1,10 +1,10 @@
 import { Room } from './room.js';
 import { Chat } from './chat.js';
 import { LocalPlayer } from './player.js';
-import { $, randomId, parseInvite, fmtTime, fmtBytes, clean, clamp } from './util.js';
+import { $, randomId, parseInvite, fmtTime, fmtBytes, clean, clamp, catArt } from './util.js';
 
 const UI = {
-  statusPill: $('statusPill'), statusText: $('statusText'), btnHome: $('btnHome'),
+  themeToggle: $('themeToggle'), btnHome: $('btnHome'),
 
   landing: $('viewLanding'), room: $('viewRoom'),
   nameInput: $('nameInput'), joinField: $('joinField'), joinInput: $('joinInput'),
@@ -67,17 +67,27 @@ function h(tag, cls, ...kids) {
   return el;
 }
 
-function toast(message, kind = '') {
+function toast(message, kind = '', ttl = 5000) {
   const el = h('div', 'toast' + (kind ? ' ' + kind : ''), message);
   UI.toasts.append(el);
-  setTimeout(() => el.remove(), 5000);
+  setTimeout(() => el.remove(), ttl);
 }
+
+function showKeys() {
+  toast(
+    'keys  ·  tap the cat or press ?\n' +
+    'space/k play · ←/→ seek · j/l ±10s\n' +
+    'f fullscreen · c chat · esc close · m mute',
+    'keys', 6500,
+  );
+}
+window.addEventListener('w2g:cat', showKeys);
 
 function setStatus(stateName, text) {
   const label = { idle: 'ready', waiting: 'waiting', connecting: 'connecting', connected: 'connected', error: 'error' }[stateName] || stateName;
-  UI.statusText.textContent = text && stateName === 'connected' ? text : label;
-  UI.statusPill.dataset.state = stateName;
-  updateStatusPill();
+  const value = text && stateName === 'connected' ? text : label;
+  UI.railState.textContent = value;
+  UI.guestState.textContent = value;
 }
 
 function savedName() {
@@ -89,26 +99,32 @@ function persistName(name) {
 
 const THEME_KEY = 'w2g:theme';
 const themeMeta = document.querySelector('meta[name="theme-color"]');
+const favicon = document.querySelector('link[rel="icon"]');
+const ICON_DARK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230a0a0d'/%3E%3Ctext x='8' y='12' font-family='sans-serif' font-size='11' font-weight='bold' fill='%232ee66b' text-anchor='middle'%3Ew%3C/text%3E%3C/svg%3E";
+const ICON_LIGHT = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23f6f2f4'/%3E%3Ctext x='8' y='12' font-family='sans-serif' font-size='11' font-weight='bold' fill='%23c2185b' text-anchor='middle'%3Ew%3C/text%3E%3C/svg%3E";
 
 function currentTheme() {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
-function updateStatusPill() {
-  const label = UI.statusText.textContent || 'ready';
-  const action = currentTheme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
-  UI.statusPill.title = `${label[0].toUpperCase() + label.slice(1)} — ${action}`;
-  UI.statusPill.setAttribute('aria-label', `${label}. ${action}`);
+function themeAction() {
+  return currentTheme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+}
+function updateThemeToggle() {
+  const action = themeAction();
+  UI.themeToggle.title = action;
+  UI.themeToggle.setAttribute('aria-label', action);
 }
 function applyTheme(theme, { persist = true } = {}) {
   document.documentElement.dataset.theme = theme;
-  themeMeta?.setAttribute('content', theme === 'light' ? '#f4f7f2' : '#0a0a0d');
+  themeMeta?.setAttribute('content', theme === 'light' ? '#f6f2f4' : '#0a0a0d');
+  favicon?.setAttribute('href', theme === 'light' ? ICON_LIGHT : ICON_DARK);
   if (persist) {
     try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage blocked */ }
   }
-  updateStatusPill();
+  updateThemeToggle();
 }
 
-UI.statusPill.addEventListener('click', () => {
+UI.themeToggle.addEventListener('click', () => {
   applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
 });
 applyTheme(currentTheme(), { persist: false });
@@ -774,16 +790,23 @@ UI.video.addEventListener('dblclick', () => { clearTimeout(clickTimer); toggleFu
 document.addEventListener('keydown', ev => {
   if (!state.room || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const t = ev.target;
+  if (ev.key === 'Escape' && (t === UI.chatText || !isChatHidden())) {
+    ev.preventDefault();
+    closeChat();
+    return;
+  }
   if (t && (t.tagName === 'INPUT' && t.type === 'text' || t.tagName === 'TEXTAREA')) return;
   if (t && t.tagName === 'BUTTON' && ev.key === ' ') return;
-  switch (ev.key) {
+  const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  switch (key) {
     case ' ': case 'k': ev.preventDefault(); togglePlay(); break;
     case 'ArrowLeft': ev.preventDefault(); seekBy(-5); break;
     case 'ArrowRight': ev.preventDefault(); seekBy(5); break;
     case 'j': seekBy(-10); break;
     case 'l': seekBy(10); break;
     case 'f': toggleFullscreen(); break;
-    case 'c': ev.preventDefault(); toggleChatPanel(); break;
+    case 'c': ev.preventDefault(); focusChat(); break;
+    case '?': ev.preventDefault(); showKeys(); break;
     case 'm': if (state.role === 'guest') setMuted(UI.btnMute.dataset.muted !== 'true'); break;
   }
 });
@@ -832,10 +855,12 @@ function setChatHidden(hidden, { schedule = true } = {}) {
   clearUnread();
   if (schedule) scheduleChatHide();
 }
-function toggleChatPanel() {
-  const open = isChatHidden();
-  setChatHidden(!open);
-  if (open) UI.chatText.focus();
+function focusChat() {
+  setChatHidden(false);
+  if (document.activeElement !== UI.chatText) UI.chatText.focus();
+}
+function closeChat() {
+  setChatHidden(true);
 }
 function scheduleChatHide() {
   clearChatTimer();
@@ -965,7 +990,9 @@ function renderPeers(list) {
     kick.addEventListener('click', () => state.room?.kick(p.pid));
     const name = h('span', 'person-name', p.name);
     if (Number.isInteger(p.color)) name.style.color = `var(--irc-${p.color})`;
-    row.append(h('i', 'dot'), name, tags, kick);
+    const cat = h('span', 'person-cat', catArt(p.cat));
+    cat.setAttribute('aria-hidden', 'true');
+    row.append(cat, h('span', 'sr-only', p.status || 'unknown'), name, tags, kick);
     return row;
   });
   UI.peerList.replaceChildren(...rows);
@@ -981,7 +1008,9 @@ function renderMembers(list) {
     if (!m.host && m.name === state.name) tags.append(h('span', 'tag', 'you'));
     const name = h('span', 'person-name', m.name);
     if (Number.isInteger(m.color)) name.style.color = `var(--irc-${m.color})`;
-    row.append(h('i', 'dot'), name, tags);
+    const cat = h('span', 'person-cat', catArt(m.cat));
+    cat.setAttribute('aria-hidden', 'true');
+    row.append(cat, h('span', 'sr-only', 'connected'), name, tags);
     return row;
   });
   UI.memberList.replaceChildren(...rows);
