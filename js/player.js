@@ -2,6 +2,7 @@
    mode, and a follower that keeps a guest's copy in sync with the host. */
 
 import { hex, sha256 } from './util.js';
+import { AudioSidecar, shouldProbe, supported as sidecarSupported } from './sidecar.js';
 
 /** Size plus three 64 KB slices (start, middle, end). Instant, and enough to
     tell whether two people opened the same file. */
@@ -28,7 +29,20 @@ export class LocalPlayer {
     this.url = null;
     this.stream = null;
     this.file = null;
+
+    // Audio the browser cannot decode (AC-3, ...) is played by the sidecar.
+    this.sidecar = null;
+    this.audioState = { status: 'off', tracks: [], selected: null, label: '', message: '' };
+    this.onAudio = null;      // (state) => void
+    this.onBlocked = null;    // () => void, when audio is waiting for a user gesture
+    this.onTrackChange = null; // () => void, when the sidecar's audio track appears or goes away
+    this.userVolume = 1;
+    this.userMuted = false;
+    this._base = null;        // the raw captureStream() of the element
+    this._key = '';
   }
+
+  get sidecarActive() { return !!this.sidecar?.active; }
 
   get loaded() { return !!this.url; }
 
@@ -70,6 +84,8 @@ export class LocalPlayer {
       v.load();
     }).catch(err => { this.release(); throw err; });
 
+    this._startSidecar(file);
+
     return {
       name: file.name,
       size: file.size,
@@ -78,22 +94,100 @@ export class LocalPlayer {
     };
   }
 
-  /** The element's output as a MediaStream (video + audio), for stream mode. */
+  /** The element's output as a MediaStream, for stream mode. When the sidecar
+      plays the sound, the stream is the captured picture plus the sidecar's
+      audio track (the element itself has no usable audio). */
   capture() {
-    if (this.stream) return this.stream;
     const fn = this.video.captureStream?.bind(this.video) || this.video.mozCaptureStream?.bind(this.video);
     if (!fn) throw new Error('this browser cannot stream video (try Chrome, Edge or Firefox)');
-    this.stream = fn();
+    if (!this._base) this._base = fn();
+
+    const audio = this.sidecar?.audioTrack || null;
+    if (!audio) {
+      this._key = '';
+      this.stream = this._base;
+      return this.stream;
+    }
+    // Capture tracks can appear a moment after playback starts; rebuild when they change.
+    const video = this._base.getVideoTracks()[0] || null;
+    const key = `${video?.id || ''}|${audio.id}`;
+    if (this._key !== key || !this.stream) {
+      this.stream = new MediaStream([...(video ? [video] : []), audio]);
+      this._key = key;
+    }
     return this.stream;
   }
 
   stopCapture() {
-    if (!this.stream) return;
-    for (const t of this.stream.getTracks()) { try { t.stop(); } catch { /* ended */ } }
+    if (this._base) {
+      for (const t of this._base.getTracks()) { try { t.stop(); } catch { /* ended */ } }
+    }
+    this._base = null;
     this.stream = null;
+    this._key = '';
   }
 
+  /* ── audio sidecar ──────────────────────────────────────── */
+
+  _startSidecar(file) {
+    this._stopSidecar();
+    if (!sidecarSupported() || !shouldProbe(file)) {
+      this._audioState({ status: 'off', tracks: [], selected: null, label: '', message: '' });
+      return;
+    }
+    const sc = new AudioSidecar(this.video, {
+      onState: st => { if (this.sidecar === sc) this._audioState(st); },
+      onTrack: () => {
+        if (this.sidecar !== sc) return;
+        this.stream = null;           // rebuild the composite stream on the next capture()
+        this.video.muted = sc.active ? true : this.userMuted;
+        this.onTrackChange?.();
+      },
+      onBlocked: () => this.onBlocked?.(),
+    });
+    sc.setVolume(this.userVolume);
+    sc.setMuted(this.userMuted);
+    this.sidecar = sc;
+    sc.attach(file);
+  }
+
+  _stopSidecar() {
+    const sc = this.sidecar;
+    this.sidecar = null;
+    if (sc) sc.dispose();
+    this.video.muted = this.userMuted;
+    this._audioState({ status: 'off', tracks: [], selected: null, label: '', message: '' });
+  }
+
+  _audioState(st) {
+    this.audioState = st;
+    this.onAudio?.(st);
+  }
+
+  /** Volume and mute go to the sidecar when it owns the sound. */
+  setVolume(v) {
+    this.userVolume = v;
+    this.video.volume = v;
+    this.sidecar?.setVolume(v);
+  }
+
+  setMuted(m) {
+    this.userMuted = m;
+    this.sidecar?.setMuted(m);
+    this.video.muted = this.sidecarActive ? true : m;
+  }
+
+  /** Pick an audio track (index), or null for the browser's default. */
+  selectAudioTrack(index) {
+    if (!this.sidecar) return;
+    this.sidecar.select(index);
+    if (index == null) this.video.muted = this.userMuted;
+  }
+
+  resumeAudio() { this.sidecar?.resume(); }
+
   release() {
+    this._stopSidecar();
     // A captured element stays bound to its old source until the tracks stop.
     this.stopCapture();
     if (this.url) URL.revokeObjectURL(this.url);

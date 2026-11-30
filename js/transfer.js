@@ -2,7 +2,7 @@
    watch their own local copy (perfect quality, fully seekable, and sync only
    needs tiny messages afterwards). */
 
-const CHUNK = 16 * 1024;          // safe size for every browser
+const CHUNK = 16 * 1024;          // default message size, safe for every browser
 const BLOCK = 1024 * 1024;        // how much we read from disk at once
 const HIGH = 4 * 1024 * 1024;     // pause sending above this much queued data
 const LOW = 1024 * 1024;
@@ -25,9 +25,9 @@ function drain(dc) {
  * Sender side. Resolves once the receiver acknowledges the whole file.
  * Returns { done, cancel }.
  */
-export function sendFile(pc, tid, file, { onProgress } = {}) {
+export function sendFile(pc, tid, file, { onProgress, chunk = CHUNK, high = HIGH, low = LOW, block = BLOCK } = {}) {
   const dc = pc.createDataChannel(`file:${tid}`, { ordered: true });
-  dc.bufferedAmountLowThreshold = LOW;
+  dc.bufferedAmountLowThreshold = low;
   let cancelled = false;
 
   const done = new Promise((resolve, reject) => {
@@ -45,11 +45,11 @@ export function sendFile(pc, tid, file, { onProgress } = {}) {
         let off = 0;
         let lastReport = 0;
         while (off < file.size && !cancelled) {
-          const buf = await file.slice(off, off + BLOCK).arrayBuffer();
-          for (let p = 0; p < buf.byteLength; p += CHUNK) {
+          const buf = await file.slice(off, off + block).arrayBuffer();
+          for (let p = 0; p < buf.byteLength; p += chunk) {
             if (cancelled || dc.readyState !== 'open') throw new Error('cancelled');
-            if (dc.bufferedAmount > HIGH) await drain(dc);
-            dc.send(new Uint8Array(buf, p, Math.min(CHUNK, buf.byteLength - p)));
+            if (dc.bufferedAmount > high) await drain(dc);
+            dc.send(new Uint8Array(buf, p, Math.min(chunk, buf.byteLength - p)));
           }
           off += buf.byteLength;
           const now = performance.now();

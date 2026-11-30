@@ -17,7 +17,7 @@ const UI = {
   statTime: $('statTime'), statDur: $('statDur'),
   volWrap: $('volWrap'), btnMute: $('btnMute'), vol: $('vol'),
   btnFullscreen: $('btnFullscreen'),
-  fileName: $('fileName'), syncNote: $('syncNote'),
+  fileName: $('fileName'), syncNote: $('syncNote'), audioNote: $('audioNote'), audioTrack: $('audioTrack'),
   changeFile: $('changeFile'), btnSource: $('btnSource'),
 
   hostPanel: $('hostPanel'), railState: $('railState'),
@@ -53,6 +53,8 @@ const state = {
 };
 
 const player = new LocalPlayer(UI.video);
+player.onAudio = st => renderAudio(st);
+player.onBlocked = () => UI.stageTap.classList.remove('hidden');
 const chat = new Chat({ list: UI.chatList, input: UI.chatText, send: UI.btnSend });
 UI.nameInput.value = state.name;
 
@@ -199,7 +201,7 @@ function showRoom(role) {
   UI.hostPanel.classList.toggle('hidden', role !== 'host');
   UI.guestPanel.classList.toggle('hidden', role !== 'guest');
   UI.changeFile.classList.toggle('hidden', role !== 'host');
-  UI.volWrap.classList.toggle('hidden', role === 'host');
+  UI.volWrap.classList.toggle('hidden', role === 'host' && !player.sidecarActive);
   UI.btnRetry.classList.add('hidden');
   UI.connectError.classList.add('hidden');
   UI.manualReplyWrap.classList.add('hidden');
@@ -284,7 +286,7 @@ function leaveRoom({ keepLanding = false } = {}) {
   releaseWakeLock();
   player.release();
   UI.video.srcObject = null;
-  UI.video.muted = false;
+  player.setMuted(false);
   chat.clear();
   chat.setEnabled(false);
   state.src = { mode: 'none', verified: null, transfer: null, meta: null };
@@ -393,7 +395,7 @@ function attachStream(stream) {
   }
   if (v.srcObject !== stream) v.srcObject = stream;
   v.dataset.live = '1';
-  v.muted = UI.btnMute.dataset.muted === 'true';
+  player.setMuted(UI.btnMute.dataset.muted === 'true');
   v.play().catch(() => UI.stageTap.classList.remove('hidden'));
 }
 
@@ -407,11 +409,60 @@ UI.video.addEventListener('playing', () => {
 
 UI.stageTap.addEventListener('click', async () => {
   UI.stageTap.classList.add('hidden');
+  player.resumeAudio();
   const room = state.room;
   if (!room) return;
   if (room.isHost) { UI.video.play().catch(() => {}); return; }
   if (state.src.mode === 'local') await room.follower.resume();
   else UI.video.play().catch(() => {});
+});
+
+/* ── audio sidecar status ─────────────────────────────────── */
+
+let lastAudioToast = '';
+
+function renderAudio(st) {
+  const { status, label, message, tracks, selected } = st;
+  let note = '';
+  let tip = '';
+  if (status === 'loading') note = 'loading audio decoder…';
+  else if (status === 'active') { note = `${label} → stereo`; tip = 'The browser cannot play this audio format, so w2g decodes it on this device.'; }
+  else if (status === 'unsupported') { note = `no audio (${label})`; tip = message; }
+  else if (status === 'error') { note = 'audio unavailable'; tip = message; }
+  UI.audioNote.textContent = note;
+  UI.audioNote.title = tip;
+  UI.audioNote.classList.toggle('hidden', !note);
+
+  // A track picker whenever the file offers a choice.
+  const choices = tracks || [];
+  const show = choices.length > 1 || (choices.length === 1 && status === 'unsupported');
+  UI.audioTrack.classList.toggle('hidden', !show);
+  if (show) {
+    const opts = [];
+    if (status !== 'active' || selected == null) opts.push(new Option('Audio: default', ''));
+    for (const t of choices) {
+      const ch = { 1: 'mono', 2: 'stereo', 6: '5.1', 8: '7.1' }[t.channels] || '';
+      const text = [t.lang && t.lang !== 'und' ? t.lang : '', t.name, t.label, ch].filter(Boolean).join(' · ');
+      opts.push(new Option(text, String(t.index)));
+    }
+    UI.audioTrack.replaceChildren(...opts);
+    UI.audioTrack.value = selected == null ? '' : String(selected);
+  }
+
+  // The volume slider is hidden for the host, unless w2g is playing the sound.
+  UI.volWrap.classList.toggle('hidden', state.role === 'host' && !player.sidecarActive);
+
+  const key = `${status}:${message}`;
+  if ((status === 'unsupported' || status === 'error') && message && key !== lastAudioToast) {
+    lastAudioToast = key;
+    toast(message, 'warn');
+  }
+  if (status === 'off' || status === 'probing') lastAudioToast = '';
+}
+
+UI.audioTrack.addEventListener('change', () => {
+  const v = UI.audioTrack.value;
+  player.selectAudioTrack(v === '' ? null : Number(v));
 });
 
 /* ── stage: empty state, guest picker, badge ──────────────── */
@@ -659,16 +710,16 @@ UI.seek.addEventListener('change', () => {
 UI.seek.addEventListener('pointerup', () => { state.scrubbing = false; });
 
 UI.vol.addEventListener('input', () => {
-  UI.video.volume = Number(UI.vol.value) / 100;
+  player.setVolume(Number(UI.vol.value) / 100);
   UI.vol.style.setProperty('--fill', `${UI.vol.value}%`);
-  if (UI.video.volume > 0 && UI.video.muted) setMuted(false);
+  if (Number(UI.vol.value) > 0 && UI.btnMute.dataset.muted === 'true') setMuted(false);
 });
 UI.vol.style.setProperty('--fill', '100%');
 UI.btnMute.addEventListener('click', () => setMuted(UI.btnMute.dataset.muted !== 'true'));
 
 function setMuted(on) {
   UI.btnMute.dataset.muted = String(on);
-  UI.video.muted = on;
+  player.setMuted(on);
 }
 
 /* click toggles play, double-click toggles fullscreen */

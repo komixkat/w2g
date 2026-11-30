@@ -987,3 +987,16 @@ input[type="range"].range:focus-visible { outline: 2px solid var(--green); outli
   .stage.picking { aspect-ratio: 16 / 9; min-height: 340px; }
   .stage.picking .stage-empty { position: absolute; }
 }
+
+/* ── audio track picker ─────────────────────────────────── */
+select.chip {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  max-width: 230px;
+  text-overflow: ellipsis;
+  padding-right: 12px;
+  cursor: pointer;
+}
+select.chip option { background: var(--surface-2); color: var(--text); }
+#audioNote { color: var(--green); }

@@ -119,6 +119,7 @@ export class Room extends Emitter {
     for (const ev of ['play', 'pause', 'seeked', 'ended']) {
       v.addEventListener(ev, () => this._broadcastState());
     }
+    this.player.onTrackChange = () => this._checkAudio();   // re-attach the moment the sidecar's track appears
     this._timers.push(setInterval(() => this._checkAudio(), 1500));
     this._hb = setInterval(() => this._broadcastState(), 2000);
     this._timers.push(setInterval(() => this._pollPaths(), 8000));
@@ -347,6 +348,19 @@ export class Room extends Emitter {
     }
 
     if (this.player.video.paused || this.player.video.currentTime < 0.2) return;
+
+    // The audio sidecar may still be reading the file's tracks or loading its decoder.
+    const audio = this.player.audioState;
+    if (audio.status === 'probing' || audio.status === 'loading') return;
+    if (audio.status === 'unsupported' || audio.status === 'error') {
+      if (this.meta && this.meta.hasAudio !== false) {
+        this.meta = { ...this.meta, hasAudio: false };
+        this._broadcast({ t: 'meta', meta: this.meta });
+        this.emit('meta', this.meta);
+        this._notice(audio.message || 'No audio could be decoded from this file.', 'warn');
+      }
+      return;
+    }
     const decoded = this.player.decodedAudio;
     const has = stream.getAudioTracks().length > 0 || (decoded !== null && decoded > 0);
     if (!this.meta || this.meta.hasAudio === has) return;

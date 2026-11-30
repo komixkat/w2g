@@ -9,7 +9,7 @@
    - Manual mode (no relay) still works through copy/paste codes. */
 
 import { pack, unpack, gatherComplete } from './signaling.js';
-import { STREAM_MAX_BITRATE } from './config.js';
+import { STREAM_MAX_BITRATE, STREAM_MIN_BITRATE, streamStartBitrate } from './config.js';
 
 /* Opus defaults to mono-ish, low-bitrate speech. Ask for stereo music-grade
    audio. Both the offer and the answer must carry it. */
@@ -36,6 +36,26 @@ export function tuneSdp(sdp) {
     new RegExp(`(a=rtpmap:${pt} opus/48000/2\\r?\\n)`),
     `$1a=fmtp:${pt} ${mergeFmtp('')}\r\n`,
   );
+}
+
+/* Seed the sender's bandwidth estimate. Chrome reads x-google-start-bitrate from
+   the codec parameters of the REMOTE description (what the other side answered),
+   so this is applied to incoming SDP on the side that sends video. Browsers that
+   do not know the parameter ignore it. */
+export function boostVideoSdp(sdp, startBps = streamStartBitrate(), minBps = STREAM_MIN_BITRATE) {
+  if (!startBps) return sdp;
+  const params = `x-google-start-bitrate=${Math.round(startBps / 1000)};x-google-min-bitrate=${Math.round(minBps / 1000)}`;
+  const pts = [...sdp.matchAll(/a=rtpmap:(\d+) (?:VP8|VP9|H264|AV1)\/90000/g)].map(m => m[1]);
+  let out = sdp;
+  for (const pt of pts) {
+    const fmtp = new RegExp(`(a=fmtp:${pt} )([^\\r\\n]*)`);
+    if (fmtp.test(out)) {
+      out = out.replace(fmtp, (m, pre, rest) => (rest.includes('x-google-start-bitrate') ? m : `${pre}${rest};${params}`));
+    } else {
+      out = out.replace(new RegExp(`(a=rtpmap:${pt} [^\\r\\n]*\\r?\\n)`), `$1a=fmtp:${pt} ${params}\r\n`);
+    }
+  }
+  return out;
 }
 
 export class Link {
@@ -197,7 +217,14 @@ export class Link {
       this._ignoreOffer = !this.polite && collision;
       if (this._ignoreOffer) return;
 
-      await pc.setRemoteDescription(d);
+      // We are the one sending video: seed our bandwidth estimate from the answer.
+      const remote = this._tx.video && d.sdp ? { type: d.type, sdp: boostVideoSdp(d.sdp) } : d;
+      try {
+        await pc.setRemoteDescription(remote);
+      } catch (err) {
+        if (remote === d) throw err;
+        await pc.setRemoteDescription(d);   // the tweak must never break a connection
+      }
       await this._flushRemote();
       if (d.type === 'offer') {
         await this._setLocal(await pc.createAnswer());

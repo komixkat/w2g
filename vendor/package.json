@@ -1,0 +1,11 @@
+{
+  "name": "w2g-vendor",
+  "private": true,
+  "description": "Builds the vendored audio decoder bundle in vendor/mb. Not needed to run the site.",
+  "scripts": { "build": "bash build.sh" },
+  "dependencies": {
+    "mediabunny": "1.66.5",
+    "@mediabunny/ac3": "1.66.5"
+  },
+  "devDependencies": { "esbuild": "0.25.12" }
+}
