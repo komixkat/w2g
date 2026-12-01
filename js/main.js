@@ -124,8 +124,57 @@ function applyTheme(theme, { persist = true } = {}) {
   updateThemeToggle();
 }
 
+/* Theme switch animation. Dark -> light: light blooms out of the toggle and washes the page.
+   Light -> dark: the exact reverse, the light is pulled back into the toggle like a black hole.
+   Built on the View Transitions API; browsers without it (or reduced motion) switch instantly. */
+const THEME_MS = 950;
+let themeBusy = false;
+
+async function switchTheme(next) {
+  const root = document.documentElement;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!document.startViewTransition || reduce) { applyTheme(next); return; }
+  if (themeBusy) return;
+  themeBusy = true;
+
+  const wave = document.getElementById('themeWave');
+  const light = next === 'light';
+  const b = UI.themeToggle.getBoundingClientRect();
+  const x = b.left + b.width / 2, y = b.top + b.height / 2;
+  const R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  const F = Math.min(170, R * 0.35), end = R + F;          // soft edge width, final radius
+  root.style.setProperty('--tx', `${x}px`);
+  root.style.setProperty('--ty', `${y}px`);
+  root.style.setProperty('--tf', `${F}px`);
+  root.classList.add(light ? 'vt-in' : 'vt-out');
+
+  const vt = document.startViewTransition(() => {
+    applyTheme(next);
+    wave.className = light ? 'glow' : 'hole';
+    wave.style.cssText = `left:${x}px;top:${y}px;width:${end * 2}px;height:${end * 2}px`;
+  });
+  try {
+    await vt.ready;
+    // One timing for the mask and the ring. The collapse is the exact time-reversal of the bloom.
+    const timing = { duration: THEME_MS, easing: 'cubic-bezier(.45,.02,.2,1)', fill: 'both', direction: light ? 'normal' : 'reverse' };
+    root.animate({ '--tr': ['0px', `${end}px`] },
+      { ...timing, pseudoElement: light ? '::view-transition-new(root)' : '::view-transition-old(root)' });
+    const scales = light ? [0, (end - 20) / end] : [45 / end, (end + 45) / end];
+    wave.animate({
+      transform: scales.map(sc => `translate(-50%,-50%) scale(${sc})`),
+      opacity: [0, 1, 1, 0], offset: [0, 0.12, 0.85, 1],
+    }, timing);
+    await vt.finished;
+  } catch { /* transition skipped; the theme is already applied */ }
+  root.classList.remove('vt-in', 'vt-out');
+  for (const k of ['--tx', '--ty', '--tf']) root.style.removeProperty(k);
+  wave.style.cssText = '';
+  wave.className = '';
+  themeBusy = false;
+}
+
 UI.themeToggle.addEventListener('click', () => {
-  applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
+  switchTheme(currentTheme() === 'dark' ? 'light' : 'dark');
 });
 applyTheme(currentTheme(), { persist: false });
 

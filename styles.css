@@ -1105,3 +1105,18 @@ select.chip {
 }
 select.chip option { background: var(--surface-2); color: var(--text); }
 #audioNote { color: var(--accent); }
+
+/* ── theme switch animation (see switchTheme in js/main.js) ── */
+@property --tr { syntax: '<length>'; inherits: false; initial-value: 0px; }
+:root.vt-in::view-transition-old(root), :root.vt-in::view-transition-new(root),
+:root.vt-out::view-transition-old(root), :root.vt-out::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+:root.vt-in::view-transition-old(root), :root.vt-out::view-transition-new(root) { z-index: 1; }
+:root.vt-in::view-transition-new(root), :root.vt-out::view-transition-old(root) {
+  z-index: 2;
+  /* a soft-edged circle: opaque inside, fading out across the feather */
+  -webkit-mask-image: radial-gradient(circle at var(--tx) var(--ty), #000 calc(var(--tr) - var(--tf)), transparent var(--tr));
+          mask-image: radial-gradient(circle at var(--tx) var(--ty), #000 calc(var(--tr) - var(--tf)), transparent var(--tr));
+}
+#themeWave { position: fixed; z-index: 9999; pointer-events: none; border-radius: 50%; opacity: 0; transform: translate(-50%, -50%) scale(0); }
+#themeWave.glow { background: radial-gradient(circle closest-side, transparent calc(100% - 170px), rgba(255, 238, 190, 0.95) calc(100% - 70px), rgba(255, 196, 110, 0.5) calc(100% - 30px), transparent 100%); }
+#themeWave.hole { background: radial-gradient(circle closest-side, transparent calc(100% - 120px), rgba(0, 0, 0, 0.92) calc(100% - 34px), rgba(205, 255, 225, 0.8) calc(100% - 5px), transparent 100%); }
