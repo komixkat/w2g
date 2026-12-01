@@ -88,8 +88,9 @@ export function catIndex(roomId, pid) {
 }
 
 const art = (...lines) => lines.join('\n');
+// Keep each ear row centred over the face; the leading space matters.
 const CAT_ART = [
-  art('/\\_/\\', '( o.o )', ' > ^ <'),
+  art(' /\\_/\\', '( o.o )', ' > ^ <'),
   art('(=^..^=)'),
   art(' /\\_/\\', '( -.- )', '  U U'),
   art('(=^o.o^=)'),
