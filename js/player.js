@@ -4,6 +4,31 @@
 import { hex, sha256 } from './util.js';
 import { AudioSidecar, shouldProbe, supported as sidecarSupported } from './sidecar.js';
 
+const IS_FIREFOX = /(?:Firefox|FxiOS)\//.test(navigator.userAgent);
+const SEEK_TOKEN = Symbol('seekToken');
+
+/** Firefox's Matroska reader gives up when an ordinary seek lands in the middle
+    of an open-GOP HEVC stream (Mozilla bug 2006226), and the picture stays
+    frozen. `fastSeek()` only starts from a keyframe, which avoids that path, so
+    we hop there first and then seek to the exact time from the keyframe. Other
+    containers keep the ordinary frame-accurate seek. */
+export function seekVideo(video, time, file = null) {
+  const mkv = /\.mkv$/i.test(file?.name || '') || /matroska/i.test(file?.type || '');
+  if (!mkv || !IS_FIREFOX || typeof video.fastSeek !== 'function') {
+    video.currentTime = time;
+    return;
+  }
+  if (Math.abs(video.currentTime - time) < 0.05) return;
+  const token = (video[SEEK_TOKEN] || 0) + 1;
+  video[SEEK_TOKEN] = token;
+  video.addEventListener('seeked', () => {
+    if (video[SEEK_TOKEN] !== token) return;      // a newer seek took over
+    video[SEEK_TOKEN] = 0;
+    video.currentTime = time;
+  }, { once: true });
+  video.fastSeek(time);
+}
+
 /** Size plus three 64 KB slices (start, middle, end). Instant, and enough to
     tell whether two people opened the same file. */
 export async function fingerprint(file) {
@@ -216,11 +241,12 @@ export class LocalPlayer {
 /** Keeps a local copy aligned with the host: hard seek when far off, a gentle
     playback-rate nudge when slightly off, so nobody hears a jump. */
 export class Follower {
-  constructor(video, { onBlocked } = {}) {
+  constructor(video, { onBlocked, file = null } = {}) {
     this.v = video;
     this.onBlocked = onBlocked;
     this.anchor = null;
     this.timer = null;
+    this._file = typeof file === 'function' ? file : () => file;
   }
 
   start() {
@@ -260,7 +286,7 @@ export class Follower {
 
     if (!a.playing) {
       if (!v.paused) v.pause();
-      if (Math.abs(v.currentTime - a.time) > 0.2) v.currentTime = a.time;
+      if (Math.abs(v.currentTime - a.time) > 0.2) seekVideo(v, a.time, this._file());
       if (v.playbackRate !== 1) v.playbackRate = 1;
       return;
     }
@@ -269,7 +295,7 @@ export class Follower {
 
     const diff = v.currentTime - want; // positive: we are ahead
     if (Math.abs(diff) > 1.5) {
-      v.currentTime = want;
+      seekVideo(v, want, this._file());
       v.playbackRate = 1;
     } else if (Math.abs(diff) > 0.15) {
       v.playbackRate = Math.max(0.9, Math.min(1.1, 1 - diff * 0.5));

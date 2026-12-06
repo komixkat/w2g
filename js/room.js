@@ -13,7 +13,7 @@
 import { Emitter, clean, clamp, randomId, sleep, colorIndex, catIndex } from './util.js';
 import { Relay } from './relay.js';
 import { Link } from './rtc.js';
-import { fingerprint, Follower } from './player.js';
+import { fingerprint, Follower, seekVideo } from './player.js';
 import { sendFile, receiveFile } from './transfer.js';
 import { MAX_GUESTS, loadIceServers } from './config.js';
 
@@ -67,7 +67,10 @@ export class Room extends Emitter {
     this.guestControl = true;    // may guests play/pause/seek?
     this.canControl = true;      // guest: what the host allows
 
-    this.follower = new Follower(player.video, { onBlocked: () => this.emit('blocked') });
+    this.follower = new Follower(player.video, {
+      onBlocked: () => this.emit('blocked'),
+      file: () => this.player.file,
+    });
   }
 
   get isHost() { return this.role === 'host'; }
@@ -290,7 +293,7 @@ export class Room extends Emitter {
     if (a === 'play') v.play().catch(() => this.emit('blocked'));
     else if (a === 'pause') v.pause();
     else if (a === 'seek' && Number.isFinite(Number(time))) {
-      v.currentTime = clamp(Number(time), 0, Number.isFinite(v.duration) ? v.duration : 0);
+      seekVideo(v, clamp(Number(time), 0, Number.isFinite(v.duration) ? v.duration : 0), this.player.file);
     }
   }
 
