@@ -44,7 +44,7 @@ Static site; the GitHub Actions workflow publishes to Pages.
 ## Notes
 
 - MP4 (H.264/AAC) and WebM are safest. MKV/AVI depend on browser codec support.
-- In Firefox, a large Matroska file is played through a tiny local Service Worker that serves it as a range stream, so seeking keeps working deep into the film. The file never leaves the device.
+- In Firefox, a large Matroska file is played through a tiny local Service Worker that serves it as a range stream, so seeking keeps working deep into the film. Responses are capped to a few megabytes so a seek cannot pull the whole file into memory. The file never leaves the device.
 - Live stream needs a browser that can capture video (Chrome, Edge, Firefox; not Safari). Dolby Digital audio is handled by w2g itself, see below.
 - Streaming and downloads need the host’s tab open.
 - Shortcuts: `space`/`k` play-pause, `←`/`→` 5s, `j`/`l` 10s, `f` fullscreen, `m` mute.

@@ -48,6 +48,11 @@ function mimeFor(entry) {
   return 'application/octet-stream';
 }
 
+// A media loader may ask for "bytes=N-" (everything to the end). Handing back a
+// six-gigabyte body makes Firefox buffer the whole remainder in memory, so cap
+// each response at a modest chunk; the loader simply asks for the next one.
+const MAX_CHUNK = 4 * 1024 * 1024;
+
 async function respond(id, request) {
   let entry = files.get(id);
   if (!entry) entry = await requestFromPages(id);
@@ -64,7 +69,7 @@ async function respond(id, request) {
     if (request.method === 'HEAD') {
       return new Response(null, { status: 200, headers: { ...common, 'Content-Length': String(size) } });
     }
-    return new Response(file, { status: 200, headers: { ...common, 'Content-Length': String(size) } });
+    return new Response(file.stream(), { status: 200, headers: { ...common, 'Content-Length': String(size) } });
   }
 
   const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
@@ -73,6 +78,7 @@ async function respond(id, request) {
   let start;
   let end;
   if (m[1] === '') {
+    // Suffix range: keep the very end of the file, not the start of the tail.
     const suffix = Math.min(parseInt(m[2], 10) || 0, size);
     start = size - suffix;
     end = size - 1;
@@ -84,13 +90,15 @@ async function respond(id, request) {
     return new Response(null, { status: 416, headers: { ...common, 'Content-Range': `bytes */${size}` } });
   }
 
+  if (m[1] === '') start = Math.max(start, end - MAX_CHUNK + 1);
+  else end = Math.min(end, start + MAX_CHUNK - 1);
   const length = end - start + 1;
   const headers = {
     ...common,
     'Content-Length': String(length),
     'Content-Range': `bytes ${start}-${end}/${size}`,
   };
-  const body = request.method === 'HEAD' ? null : file.slice(start, end + 1);
+  const body = request.method === 'HEAD' ? null : file.slice(start, end + 1).stream();
   return new Response(body, { status: 206, headers });
 }
 
