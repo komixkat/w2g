@@ -3,30 +3,30 @@
 
 import { hex, sha256 } from './util.js';
 import { AudioSidecar, shouldProbe, supported as sidecarSupported } from './sidecar.js';
+import { createLocalMedia, releaseLocalMedia, hasRangeTransport } from './localmedia.js';
 
 const IS_FIREFOX = /(?:Firefox|FxiOS)\//.test(navigator.userAgent);
-const SEEK_TOKEN = Symbol('seekToken');
 
-/** Firefox's Matroska reader gives up when an ordinary seek lands in the middle
-    of an open-GOP HEVC stream (Mozilla bug 2006226), and the picture stays
-    frozen. `fastSeek()` only starts from a keyframe, which avoids that path, so
-    we hop there first and then seek to the exact time from the keyframe. Other
-    containers keep the ordinary frame-accurate seek. */
+const isMatroska = file =>
+  /\.(mkv|mk3d|mka)$/i.test(file?.name || '') || /matroska/i.test(file?.type || '');
+
+/** Seek precisely. A video played through the range worker (see localmedia.js)
+    can be seeked anywhere, so use the ordinary frame-accurate seek. If it fell
+    back to a blob: URL on Firefox, an ordinary seek into a large Matroska file
+    can wedge the reader, so land on a keyframe with `fastSeek()` instead. */
 export function seekVideo(video, time, file = null) {
-  const mkv = /\.mkv$/i.test(file?.name || '') || /matroska/i.test(file?.type || '');
-  if (!mkv || !IS_FIREFOX || typeof video.fastSeek !== 'function') {
+  if (Math.abs(video.currentTime - time) < 0.05) return;
+  const plain = hasRangeTransport(video) || !isMatroska(file) || !IS_FIREFOX ||
+    typeof video.fastSeek !== 'function';
+  if (plain) {
     video.currentTime = time;
     return;
   }
-  if (Math.abs(video.currentTime - time) < 0.05) return;
-  const token = (video[SEEK_TOKEN] || 0) + 1;
-  video[SEEK_TOKEN] = token;
-  video.addEventListener('seeked', () => {
-    if (video[SEEK_TOKEN] !== token) return;      // a newer seek took over
-    video[SEEK_TOKEN] = 0;
-    video.currentTime = time;
-  }, { once: true });
-  video.fastSeek(time);
+  try {
+    video.fastSeek(time);
+  } catch {
+    video.currentTime = time;   // fastSeek can refuse odd times; never leave it stuck
+  }
 }
 
 /** Size plus three 64 KB slices (start, middle, end). Instant, and enough to
@@ -65,6 +65,7 @@ export class LocalPlayer {
     this.userMuted = false;
     this._base = null;        // the raw captureStream() of the element
     this._key = '';
+    this._media = null;      // { url, managed, release() } from localmedia.js
   }
 
   get sidecarActive() { return !!this.sidecar?.active; }
@@ -87,8 +88,10 @@ export class LocalPlayer {
   /** Point the element at a File and wait until it is decodable. */
   async load(file) {
     this.release();
-    this.url = URL.createObjectURL(file);
     this.file = file;
+    const media = await createLocalMedia(file, this.video);
+    this._media = media;
+    this.url = media.url;
     const v = this.video;
     v.removeAttribute('data-live');
     v.srcObject = null;
@@ -215,15 +218,18 @@ export class LocalPlayer {
     this._stopSidecar();
     // A captured element stays bound to its old source until the tracks stop.
     this.stopCapture();
-    if (this.url) URL.revokeObjectURL(this.url);
-    this.url = null;
-    this.file = null;
     const v = this.video;
     if (v.srcObject) v.srcObject = null;
     if (v.getAttribute('src') !== null) {
       v.removeAttribute('src');
       try { v.load(); } catch { /* nothing to reset */ }
     }
+    if (this._media) {
+      releaseLocalMedia(this._media, v);
+      this._media = null;
+    }
+    this.url = null;
+    this.file = null;
     v.removeAttribute('data-live');
     v.playbackRate = 1;
   }

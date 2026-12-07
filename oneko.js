@@ -7,8 +7,9 @@
 
   if (isReducedMotion) return;
 
-  // No cursor on touch screens: don't run an animation loop for nothing.
-  if (window.matchMedia("(pointer: coarse)").matches) return;
+  // On a touch screen there is no cursor to follow, so the cat wanders on its
+  // own and pads over to wherever you tap. It is visible on phones and tablets.
+  const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
 
   const nekoEl = document.createElement("div");
   let persistPosition = true;
@@ -117,6 +118,14 @@
       }
     }
   
+    // Keep a remembered spot on screen after a resize or a phone rotation.
+    nekoPosX = Math.min(Math.max(16, nekoPosX), Math.max(16, window.innerWidth - 16));
+    nekoPosY = Math.min(Math.max(16, nekoPosY), Math.max(16, window.innerHeight - 16));
+    if (coarsePointer && mousePosX === 0 && mousePosY === 0) {
+      mousePosX = window.innerWidth / 2;
+      mousePosY = window.innerHeight / 2;
+    }
+
     nekoEl.id = "oneko";
     nekoEl.ariaHidden = false;
     nekoEl.setAttribute("role", "button");
@@ -164,6 +173,24 @@
       mousePosX = event.clientX;
       mousePosY = event.clientY;
     });
+
+    if (coarsePointer) {
+      // Walk toward taps, but leave the cat's own tap alone so it can show keys.
+      window.addEventListener("pointerdown", function (event) {
+        if (event.target === nekoEl) return;
+        mousePosX = event.clientX;
+        mousePosY = event.clientY;
+      }, { passive: true });
+
+      // With no cursor, drift to a fresh spot now and then so it feels alive.
+      window.setInterval(function () {
+        if (Math.hypot(nekoPosX - mousePosX, nekoPosY - mousePosY) < 60) {
+          const pad = 40;
+          mousePosX = pad + Math.random() * Math.max(1, window.innerWidth - pad * 2);
+          mousePosY = pad + Math.random() * Math.max(1, window.innerHeight - pad * 2);
+        }
+      }, 7000);
+    }
     
     if (persistPosition) {
       window.addEventListener("beforeunload", function (event) {
