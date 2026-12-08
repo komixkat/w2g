@@ -28,8 +28,8 @@
 
   let frameCount = 0;
   let idleTime = 0;
-  let idleAnimation = null;
-  let idleAnimationFrame = 0;
+  let idleAnimation = "sleeping";
+  let idleAnimationFrame = 8;
 
   const nekoSpeed = 10;
   const spriteSets = {
