@@ -12,7 +12,13 @@
   const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
 
   const nekoEl = document.createElement("div");
-  let persistPosition = true;
+  const barEl = document.querySelector(".titlebar");
+  const logoEl = document.getElementById("btnHome");
+
+  // The cat dozes beside the logo until it is clicked, then follows the cursor
+  // for the rest of the visit.
+  let sleeping = true;
+  let justAwake = false;
 
   let nekoPosX = 32;
   let nekoPosY = 32;
@@ -89,38 +95,39 @@
     ],
   };
 
+  function restSpot() {
+    const box = logoEl || barEl;
+    if (!box) return { x: 64, y: 30 };
+    const logoBox = box.getBoundingClientRect();
+    const barBox = barEl ? barEl.getBoundingClientRect() : logoBox;
+    return { x: logoBox.right + 18, y: barBox.top + barBox.height / 2 };
+  }
+
+  function applyPosition() {
+    nekoEl.style.left = `${nekoPosX - 16}px`;
+    nekoEl.style.top = `${nekoPosY - 16}px`;
+  }
+
+  function placeAtRest() {
+    const spot = restSpot();
+    nekoPosX = spot.x;
+    nekoPosY = spot.y;
+    applyPosition();
+  }
+
+  function setLabel() {
+    nekoEl.setAttribute("aria-label", sleeping ? "Wake the cat" : "Show keyboard shortcuts");
+    nekoEl.title = sleeping ? "wake" : "keys";
+  }
+
   function init() {
     let nekoFile = "./oneko.gif"
     const curScript = document.currentScript
     if (curScript && curScript.dataset.cat) {
       nekoFile = curScript.dataset.cat
     }
-    if (curScript && curScript.dataset.persistPosition) {
-      if (curScript.dataset.persistPosition === "") {
-        persistPosition = true;
-      } else {
-        persistPosition = JSON.parse(curScript.dataset.persistPosition.toLowerCase());
-      }
-    }
   
-    if (persistPosition) {
-      let storedNeko = JSON.parse(window.localStorage.getItem("oneko"));
-      if (storedNeko !== null) {
-        nekoPosX = storedNeko.nekoPosX;
-        nekoPosY = storedNeko.nekoPosY;
-        mousePosX = storedNeko.mousePosX;
-        mousePosY = storedNeko.mousePosY;
-        frameCount = storedNeko.frameCount;
-        idleTime = storedNeko.idleTime;
-        idleAnimation = storedNeko.idleAnimation;
-        idleAnimationFrame = storedNeko.idleAnimationFrame;
-        nekoEl.style.backgroundPosition = storedNeko.bgPos;
-      }
-    }
-  
-    // Keep a remembered spot on screen after a resize or a phone rotation.
-    nekoPosX = Math.min(Math.max(16, nekoPosX), Math.max(16, window.innerWidth - 16));
-    nekoPosY = Math.min(Math.max(16, nekoPosY), Math.max(16, window.innerHeight - 16));
+    // Start each visit asleep at the logo, wherever the page was scrolled to.
     if (coarsePointer && mousePosX === 0 && mousePosY === 0) {
       mousePosX = window.innerWidth / 2;
       mousePosY = window.innerHeight / 2;
@@ -129,8 +136,6 @@
     nekoEl.id = "oneko";
     nekoEl.ariaHidden = false;
     nekoEl.setAttribute("role", "button");
-    nekoEl.setAttribute("aria-label", "Show keyboard shortcuts");
-    nekoEl.title = "keys";
     nekoEl.tabIndex = 0;
     nekoEl.style.width = "32px";
     nekoEl.style.height = "32px";
@@ -140,15 +145,24 @@
     nekoEl.style.imageRendering = "pixelated";
     nekoEl.style.left = `${nekoPosX - 16}px`;
     nekoEl.style.top = `${nekoPosY - 16}px`;
-    nekoEl.style.zIndex = 5;
+    nekoEl.style.zIndex = 110;
 
     nekoEl.style.backgroundImage = `url(${nekoFile})`;
 
     const showKeys = () => window.dispatchEvent(new CustomEvent("w2g:cat"));
     nekoEl.addEventListener("click", ev => {
       showKeys();
-      // The cat sits above the stage but below UI controls. Pass plain stage
-      // clicks through so clicking the cat never breaks video/fullscreen taps.
+      if (sleeping) {
+        sleeping = false;
+        justAwake = true;
+        idleAnimation = null;
+        idleAnimationFrame = 0;
+        idleTime = 8;
+        setLabel();
+        return; // waking up should not also press the logo underneath
+      }
+      // Pass plain stage clicks through so clicking the cat never breaks
+      // video or fullscreen taps.
       const { clientX: x, clientY: y } = ev;
       nekoEl.style.pointerEvents = "none";
       const under = document.elementFromPoint(x, y);
@@ -165,47 +179,61 @@
       ev.preventDefault();
       ev.stopPropagation();
       showKeys();
+      if (sleeping) {
+        sleeping = false;
+        justAwake = true;
+        idleAnimation = null;
+        idleAnimationFrame = 0;
+        idleTime = 8;
+        setLabel();
+      }
     });
 
     document.body.appendChild(nekoEl);
+    placeAtRest();
+    setLabel();
+    setSprite("sleeping", 0);
+
+    window.addEventListener("scroll", function () {
+      if (sleeping) placeAtRest();
+    }, { passive: true });
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => { if (sleeping) placeAtRest(); });
+    }
 
     document.addEventListener("mousemove", function (event) {
       mousePosX = event.clientX;
       mousePosY = event.clientY;
     });
 
+    window.addEventListener("resize", function () {
+      if (sleeping) {
+        placeAtRest();
+        return;
+      }
+      nekoPosX = Math.min(Math.max(16, nekoPosX), Math.max(16, window.innerWidth - 16));
+      nekoPosY = Math.min(Math.max(16, nekoPosY), Math.max(16, window.innerHeight - 16));
+      applyPosition();
+    });
+
     if (coarsePointer) {
-      // Walk toward taps, but leave the cat's own tap alone so it can show keys.
+      // Walk toward taps, but leave the sleeping cat and its own tap alone.
       window.addEventListener("pointerdown", function (event) {
-        if (event.target === nekoEl) return;
+        if (sleeping || event.target === nekoEl) return;
         mousePosX = event.clientX;
         mousePosY = event.clientY;
       }, { passive: true });
 
       // With no cursor, drift to a fresh spot now and then so it feels alive.
       window.setInterval(function () {
+        if (sleeping) return;
         if (Math.hypot(nekoPosX - mousePosX, nekoPosY - mousePosY) < 60) {
           const pad = 40;
           mousePosX = pad + Math.random() * Math.max(1, window.innerWidth - pad * 2);
           mousePosY = pad + Math.random() * Math.max(1, window.innerHeight - pad * 2);
         }
       }, 7000);
-    }
-    
-    if (persistPosition) {
-      window.addEventListener("beforeunload", function (event) {
-        window.localStorage.setItem("oneko", JSON.stringify({
-          nekoPosX: nekoPosX,
-          nekoPosY: nekoPosY,
-          mousePosX: mousePosX,
-          mousePosY: mousePosY,
-          frameCount: frameCount,
-          idleTime: idleTime,
-          idleAnimation: idleAnimation,
-          idleAnimationFrame: idleAnimationFrame,
-          bgPos: nekoEl.style.backgroundPosition
-        }));
-      });
     }
     
     window.requestAnimationFrame(onAnimationFrame);
@@ -273,7 +301,7 @@
           break;
         }
         setSprite("sleeping", Math.floor(idleAnimationFrame / 4));
-        if (idleAnimationFrame > 192) {
+        if (idleAnimationFrame > 192 && !sleeping) {
           resetIdleAnimation();
         }
         break;
@@ -296,11 +324,16 @@
 
   function frame() {
     frameCount += 1;
+    if (sleeping) {
+      idle();
+      return;
+    }
+
     const diffX = nekoPosX - mousePosX;
     const diffY = nekoPosY - mousePosY;
     const distance = Math.sqrt(diffX ** 2 + diffY ** 2);
 
-    if (distance < nekoSpeed || distance < 48) {
+    if (!justAwake && (distance < nekoSpeed || distance < 48)) {
       idle();
       return;
     }
@@ -315,6 +348,7 @@
       idleTime -= 1;
       return;
     }
+    justAwake = false;
 
     let direction;
     direction = diffY / distance > 0.5 ? "N" : "";
@@ -329,8 +363,7 @@
     nekoPosX = Math.min(Math.max(16, nekoPosX), window.innerWidth - 16);
     nekoPosY = Math.min(Math.max(16, nekoPosY), window.innerHeight - 16);
 
-    nekoEl.style.left = `${nekoPosX - 16}px`;
-    nekoEl.style.top = `${nekoPosY - 16}px`;
+    applyPosition();
   }
 
   init();
